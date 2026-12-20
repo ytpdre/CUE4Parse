@@ -44,132 +44,56 @@ jobs:
           if ($dirs[0] -ne $target) { [System.IO.Directory]::Move($dirs[0], $target) }
           Write-Host "normalized: $target"
 
-      - name: Inspect layout
-        shell: pwsh
-        run: |
-          $w = "D:\game\demo\Windows"
-          Write-Host "=== $w ==="
-          [System.IO.Directory]::GetFileSystemEntries($w) | ForEach-Object { Write-Host "  $_" }
-          Write-Host "=== engine binaries ==="
-          $ed = Join-Path $w "Engine\Binaries\Win64"
-          if (Test-Path -LiteralPath $ed) {
-            [System.IO.Directory]::GetFiles($ed) | ForEach-Object { Write-Host ("  " + [System.IO.Path]::GetFileName($_) + "  " + (Get-Item -LiteralPath $_).Length) }
-          } else { Write-Host "  (missing) $ed" }
-          Write-Host "=== project dir ==="
-          [System.IO.Directory]::GetFileSystemEntries((Join-Path $w "MyProject")) | ForEach-Object { Write-Host "  $_" }
-
-      - name: Inspect launcher strings
-        shell: pwsh
-        run: |
-          $exe = "D:\game\demo\Windows\MyProject.exe"
-          $bytes = [System.IO.File]::ReadAllBytes($exe)
-          $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
-          $uni = [System.Text.Encoding]::Unicode.GetString($bytes)
-          foreach ($k in @("steam", "Steam", "UnrealGame", "EasyAntiCheat", "BattlEye", "ChunkLauncher", "nullrhi", "Engine\", ".uproject", "MyProject")) {
-            $a = ([regex]::Matches($ascii, [regex]::Escape($k))).Count
-            $u = ([regex]::Matches($uni, [regex]::Escape($k))).Count
-            Write-Host ("{0,-16} ascii={1} utf16={2}" -f $k, $a, $u)
-          }
-          $m = [regex]::Matches($ascii, "[ -~]{8,}")
-          Write-Host "=== first 40 printable runs ==="
-          $m | Select-Object -First 40 | ForEach-Object { Write-Host "  $($_.Value)" }
-
       - name: Fetch Dumper-7
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path D:\dumper | Out-Null
-          $ok = $false
-          foreach ($t in @("v7.1.0", "v7.0.1", "v7.0.0")) {
-            curl.exe -s -L --fail --retry 2 -o "D:\dumper\Dumper-7.dll" "https://github.com/Encryqed/Dumper-7/releases/download/$t/Dumper-7.dll"
-            if ((Test-Path "D:\dumper\Dumper-7.dll") -and ((Get-Item "D:\dumper\Dumper-7.dll").Length -gt 100000)) { $ok = $true; Write-Host "got $t"; break }
-          }
-          if (-not $ok) { throw "Dumper-7.dll download failed" }
-          (Get-Item "D:\dumper\Dumper-7.dll").Length
-
-      - name: Launch engine in place and inject Dumper-7
-        shell: pwsh
-        timeout-minutes: 50
-        continue-on-error: true
-        run: |
-                  shell: pwsh
-                  timeout-minutes: 50
-                  continue-on-error: true
-                  run: |
-                    $w = "D:\game\demo\Windows"
-                    New-Item -ItemType Directory -Force -Path D:\out | Out-Null
-                    $log = "D:\out\unrealgame.log"
-                    $launchArgs = "-abslog=$log -nosplash -nosafemode -nullrhi -nosound -unattended -windowed -ResX=1280 -ResY=720"
-
-                    $jp = Join-Path $w "Content\Paks"
-                    New-Item -ItemType Directory -Force -Path (Join-Path $w "Content") | Out-Null
-                    if (-not (Test-Path -LiteralPath $jp)) {
-                      cmd /c mklink /J "$jp" "$w\MyProject\Content\Paks" | Out-Null
-                    }
-                    Write-Host "junction: $(Test-Path -LiteralPath $jp)"
-
-                    $exe = "$w\Engine\Binaries\Win64\UnrealGame.exe"
-                    $cwd = Split-Path $exe
-                    $p = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $cwd -PassThru
-                    Write-Host "launched pid=$($p.Id) cwd=$cwd"
-                    Start-Sleep -Seconds 40
-
-                    Write-Host "### state at 40s"
-                    foreach ($q in (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) {
-                      Write-Host ("  pid={0} ws={1} exited={2}" -f $q.Id, $q.WorkingSet64, $q.HasExited)
-                    }
-                    Write-Host "### log size: $((Get-Item $log -ErrorAction SilentlyContinue).Length)"
-                    if (Test-Path $log) { Get-Content $log -Tail 25 }
-
-                    Write-Host "### inject"
-                    python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame" --wait=30
-                    Write-Host "inject rc=$LASTEXITCODE"
-
-                    Start-Sleep -Seconds 15
-                    Write-Host "### tasklist module check"
-                    tasklist /m /fi "IMAGENAME eq UnrealGame.exe"
-                    Write-Host "### dumper dir + cwd dir"
-                    Get-ChildItem D:\dumper -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
-                    Get-ChildItem $cwd -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*.exe" } | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
-
-                    for ($i = 1; $i -le 8; $i++) {
-                      Start-Sleep -Seconds 20
-                      $alive = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) -ne $null
-                      Write-Host "### tick $i alive=$alive  $(Get-Date -Format o)"
-                      Get-ChildItem D:\dumper -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize
-                      Get-ChildItem $cwd -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*.exe" -and $_.LastWriteTime -gt (Get-Date).AddMinutes(-20) } | Select-Object Name, Length | Format-Table -AutoSize
-                    }
-
-                    Write-Host "### final log tail"
-                    if (Test-Path $log) { Get-Content $log -Tail 60 } else { Write-Host "(missing $log)" }
-                    Write-Host "### logs under Windows\Saved"
-                    Get-ChildItem "$w\Saved\Logs" -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
-                    Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
-      - name: Collect results
-        shell: pwsh
-        if: always()
-        run: |
-          New-Item -ItemType Directory -Force -Path D:\out | Out-Null
-          Get-ChildItem D:\dumper -Recurse -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
-          Get-ChildItem D:\game -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
-          Get-ChildItem D:\dumper -Recurse -Filter *.hpp -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
-          Get-ChildItem D:\out | Select-Object Name, Length | Format-Table -AutoSize
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: usmap-dump
-          path: D:\out\*
-          if-no-files-found: warn
-
-      - name: Upload usmap to release
-        shell: pwsh
-        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $f = Get-ChildItem D:\out -Filter *.usmap -ErrorAction SilentlyContinue | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path D:\dumper | Out-Null
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Uri "https://api.github.com/repos/Encryqed/Dumper-7/releases/latest"
+          Write-Host "dumper release: $($rel.tag_name)"
+          $z = Join-Path $env:RUNNER_TEMP "d7.zip"
+          curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o $z $rel.zipball_url
+          $asset = $rel.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
+          if ($asset) {
+            curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o $z $asset.browser_download_url
+            Expand-Archive -Path $z -DestinationPath D:\dumper -Force
+          }
+          $dll = Get-ChildItem D:\dumper -Recurse -Filter "Dumper-7.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dll) { throw "Dumper-7.dll not found" }
+          if ($dll.FullName -ne "D:\dumper\Dumper-7.dll") { Copy-Item $dll.FullName "D:\dumper\Dumper-7.dll" -Force }
+          Write-Host "dll: $((Get-Item D:\dumper\Dumper-7.dll).Length)"
+
+      - name: Run dump
+        shell: pwsh
+        continue-on-error: true
+        run: pwsh -NoProfile -File .github/scripts/run_dump.ps1
+
+      - name: Collect results
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Get-ChildItem D:\dumper -Recurse -File -ErrorAction SilentlyContinue | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem D:\out -File -ErrorAction SilentlyContinue | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "D:\game\demo\Windows" -Recurse -Filter "*.log" -ErrorAction SilentlyContinue | Select-Object -First 5 | Copy-Item -Destination out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem out -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dumper-output
+          path: out
+          if-no-files-found: warn
+
+      - name: Upload usmap to release
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $f = Get-ChildItem out -Recurse -Filter "*.usmap" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $f) { Write-Warning "no usmap produced"; exit 0 }
-          Write-Host "uploading $($f.Name) $($f.Length) bytes"
-          gh release upload "${{ inputs.demo_tag }}" "$($f.FullName)" --clobber --repo "${{ github.repository }}"
+          $tag = "${{ inputs.demo_tag }}"
+          Write-Host "uploading $($f.FullName) ($($f.Length) bytes)"
+          gh release upload $tag $f.FullName --repo $env:GITHUB_REPOSITORY --clobber
