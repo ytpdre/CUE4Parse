@@ -28,18 +28,25 @@ jobs:
           $tag = "${{ inputs.demo_tag }}"
           $asset = "${{ inputs.demo_asset }}"
           $url = "https://github.com/${{ github.repository }}/releases/download/$tag/$asset"
-          Write-Host "GET $url"
           curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o demo.zip $url
           if (!(Test-Path demo.zip)) { throw "demo download failed" }
           (Get-Item demo.zip).Length
 
-      - name: Extract demo build
+      - name: Extract demo build to ASCII path
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path D:\game | Out-Null
-          Expand-Archive -Path demo.zip -DestinationPath D:\game -Force
-          Get-ChildItem D:\game | Select-Object Name, Length | Format-Table -AutoSize
-          Get-ChildItem D:\game -Recurse -Filter *.exe | Select-Object FullName, Length | Format-Table -AutoSize
+          $root = "D:\game"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD\demo.zip", $root)
+          $dirs = [System.IO.Directory]::GetDirectories($root)
+          $dirs | ForEach-Object { Write-Host "top: $_" }
+          if ($dirs.Count -ne 1) { throw "unexpected layout: $($dirs.Count) top dirs" }
+          $target = Join-Path $root "demo"
+          if ($dirs[0] -ne $target) { [System.IO.Directory]::Move($dirs[0], $target) }
+          Write-Host "normalized: $target"
+          [System.IO.Directory]::GetDirectories($target) | ForEach-Object { Write-Host "  $_" }
+          $exe = [System.IO.Directory]::GetFiles($target, "*.exe", [System.IO.SearchOption]::AllDirectories)
+          $exe | ForEach-Object { Write-Host "exe: $_" }
 
       - name: Fetch Dumper-7
         shell: pwsh
@@ -55,31 +62,55 @@ jobs:
 
       - name: Launch demo and inject Dumper-7
         shell: pwsh
-        timeout-minutes: 25
+        timeout-minutes: 30
         continue-on-error: true
         run: |
-          $exe = Get-ChildItem D:\game -Recurse -Filter MyProject.exe | Select-Object -First 1
-          if (-not $exe) { $exe = Get-ChildItem D:\game -Recurse -Filter UnrealGame.exe | Select-Object -First 1 }
-          if (-not $exe) { throw "no game exe found" }
-          Write-Host "launch: $($exe.FullName)"
-          $launchArgs = @("-nullrhi", "-nosound", "-unattended", "-windowed", "-ResX=320", "-ResY=240", "-log")
-          $proc = Start-Process -FilePath $exe.FullName -ArgumentList $launchArgs -WorkingDirectory $exe.DirectoryName -PassThru
-          Start-Sleep -Seconds 30
+          $gameRoot = "D:\game\demo"
+          $exePath = $null
+          foreach ($p in [System.IO.Directory]::GetFiles($gameRoot, "*.exe", [System.IO.SearchOption]::AllDirectories)) {
+            if ([System.IO.Path]::GetFileName($p) -eq "MyProject.exe") { $exePath = $p; break }
+          }
+          if (-not $exePath) { throw "MyProject.exe not found under $gameRoot" }
+          $winDir = [System.IO.Path]::GetDirectoryName($exePath)
+          Write-Host "launch: $exePath"
+          Write-Host "workdir: $winDir"
+
+          $launchArgs = "-nullrhi -nosound -unattended -windowed -ResX=320 -ResY=240 -log -stdout"
+          $proc = Start-Process -FilePath $exePath -ArgumentList $launchArgs -WorkingDirectory $winDir -PassThru
+          Write-Host "pid: $($proc.Id)"
+
+          for ($i = 0; $i -lt 12; $i++) {
+            Start-Sleep -Seconds 5
+            $alive = Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue
+            Write-Host "t=$($i*5)s alive: $($alive | ForEach-Object { $_.ProcessName + ':' + $_.Id })"
+            if ($alive | Where-Object { $_.ProcessName -eq "UnrealGame" }) { break }
+          }
           Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
+
           python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame,MyProject"
-          Start-Sleep -Seconds 45
+          Write-Host "inject rc=$LASTEXITCODE"
+
+          Start-Sleep -Seconds 60
+          Write-Host "--- dumper tree ---"
           Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
-          Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
+          Write-Host "--- game log tail ---"
+          $logs = [System.IO.Directory]::GetFiles($gameRoot, "*.log", [System.IO.SearchOption]::AllDirectories)
+          foreach ($l in $logs) {
+            Write-Host "== log: $l"
+            Get-Content $l -Tail 40
+          }
           Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 5
+          Write-Host "--- dumper after kill ---"
+          Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
 
       - name: Collect results
         shell: pwsh
         if: always()
         run: |
           New-Item -ItemType Directory -Force -Path D:\out | Out-Null
-          Get-ChildItem D:\dumper -Recurse -Include *.usmap -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force
-          Get-ChildItem D:\game -Recurse -Include *.log -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force
+          Get-ChildItem D:\dumper -Recurse -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem D:\game -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
           Get-ChildItem D:\out | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Upload artifact
