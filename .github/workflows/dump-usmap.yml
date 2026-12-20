@@ -16,7 +16,7 @@ permissions:
 jobs:
   dump:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -39,14 +39,40 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD\demo.zip", $root)
           $dirs = [System.IO.Directory]::GetDirectories($root)
-          $dirs | ForEach-Object { Write-Host "top: $_" }
           if ($dirs.Count -ne 1) { throw "unexpected layout: $($dirs.Count) top dirs" }
           $target = Join-Path $root "demo"
           if ($dirs[0] -ne $target) { [System.IO.Directory]::Move($dirs[0], $target) }
           Write-Host "normalized: $target"
-          [System.IO.Directory]::GetDirectories($target) | ForEach-Object { Write-Host "  $_" }
-          $exe = [System.IO.Directory]::GetFiles($target, "*.exe", [System.IO.SearchOption]::AllDirectories)
-          $exe | ForEach-Object { Write-Host "exe: $_" }
+
+      - name: Inspect layout
+        shell: pwsh
+        run: |
+          $w = "D:\game\demo\Windows"
+          Write-Host "=== $w ==="
+          [System.IO.Directory]::GetFileSystemEntries($w) | ForEach-Object { Write-Host "  $_" }
+          Write-Host "=== engine binaries ==="
+          $ed = Join-Path $w "Engine\Binaries\Win64"
+          if (Test-Path -LiteralPath $ed) {
+            [System.IO.Directory]::GetFiles($ed) | ForEach-Object { Write-Host ("  " + [System.IO.Path]::GetFileName($_) + "  " + (Get-Item -LiteralPath $_).Length) }
+          } else { Write-Host "  (missing) $ed" }
+          Write-Host "=== project dir ==="
+          [System.IO.Directory]::GetFileSystemEntries((Join-Path $w "MyProject")) | ForEach-Object { Write-Host "  $_" }
+
+      - name: Inspect launcher strings
+        shell: pwsh
+        run: |
+          $exe = "D:\game\demo\Windows\MyProject.exe"
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+          $uni = [System.Text.Encoding]::Unicode.GetString($bytes)
+          foreach ($k in @("steam", "Steam", "UnrealGame", "EasyAntiCheat", "BattlEye", "ChunkLauncher", "nullrhi", "Engine\", ".uproject", "MyProject")) {
+            $a = ([regex]::Matches($ascii, [regex]::Escape($k))).Count
+            $u = ([regex]::Matches($uni, [regex]::Escape($k))).Count
+            Write-Host ("{0,-16} ascii={1} utf16={2}" -f $k, $a, $u)
+          }
+          $m = [regex]::Matches($ascii, "[ -~]{8,}")
+          Write-Host "=== first 40 printable runs ==="
+          $m | Select-Object -First 40 | ForEach-Object { Write-Host "  $($_.Value)" }
 
       - name: Fetch Dumper-7
         shell: pwsh
@@ -60,48 +86,50 @@ jobs:
           if (-not $ok) { throw "Dumper-7.dll download failed" }
           (Get-Item "D:\dumper\Dumper-7.dll").Length
 
-      - name: Launch demo and inject Dumper-7
+      - name: Try launcher then shared engine
         shell: pwsh
-        timeout-minutes: 30
+        timeout-minutes: 40
         continue-on-error: true
         run: |
-          $gameRoot = "D:\game\demo"
-          $exePath = $null
-          foreach ($p in [System.IO.Directory]::GetFiles($gameRoot, "*.exe", [System.IO.SearchOption]::AllDirectories)) {
-            if ([System.IO.Path]::GetFileName($p) -eq "MyProject.exe") { $exePath = $p; break }
+          $w = "D:\game\demo\Windows"
+          $launchArgs = "-nullrhi -nosound -unattended -windowed -log -stdout -nosplash"
+
+          Write-Host "### attempt 1: launcher"
+          $p = Start-Process -FilePath "$w\MyProject.exe" -ArgumentList $launchArgs -WorkingDirectory $w -PassThru
+          Start-Sleep -Seconds 25
+          $seen = Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue
+          Write-Host ("alive: " + (($seen | ForEach-Object { $_.ProcessName + ":" + $_.Id }) -join ", "))
+          if ($seen | Where-Object { $_.ProcessName -eq "UnrealGame" }) {
+            Write-Host "### engine already running"
+          } else {
+            Write-Host "### attempt 2: shared engine via junction content"
+            $jp = Join-Path $w "Content\Paks"
+            New-Item -ItemType Directory -Force -Path (Join-Path $w "Content") | Out-Null
+            if (-not (Test-Path -LiteralPath $jp)) {
+              cmd /c mklink /J "$jp" "$w\MyProject\Content\Paks"
+            }
+            Write-Host "junction: $(Test-Path -LiteralPath $jp)"
+            $p2 = Start-Process -FilePath "$w\Engine\Binaries\Win64\UnrealGame.exe" -ArgumentList $launchArgs -WorkingDirectory "$w\Engine\Binaries\Win64" -PassThru
+            Start-Sleep -Seconds 35
+            Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
           }
-          if (-not $exePath) { throw "MyProject.exe not found under $gameRoot" }
-          $winDir = [System.IO.Path]::GetDirectoryName($exePath)
-          Write-Host "launch: $exePath"
-          Write-Host "workdir: $winDir"
 
-          $launchArgs = "-nullrhi -nosound -unattended -windowed -ResX=320 -ResY=240 -log -stdout"
-          $proc = Start-Process -FilePath $exePath -ArgumentList $launchArgs -WorkingDirectory $winDir -PassThru
-          Write-Host "pid: $($proc.Id)"
-
-          for ($i = 0; $i -lt 12; $i++) {
-            Start-Sleep -Seconds 5
-            $alive = Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue
-            Write-Host "t=$($i*5)s alive: $($alive | ForEach-Object { $_.ProcessName + ':' + $_.Id })"
-            if ($alive | Where-Object { $_.ProcessName -eq "UnrealGame" }) { break }
-          }
-          Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
-
-          python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame,MyProject"
+          Write-Host "### inject"
+          python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame,MyProject" --wait=45
           Write-Host "inject rc=$LASTEXITCODE"
 
-          Start-Sleep -Seconds 60
-          Write-Host "--- dumper tree ---"
+          Start-Sleep -Seconds 90
+          Write-Host "### dumper tree"
           Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
-          Write-Host "--- game log tail ---"
-          $logs = [System.IO.Directory]::GetFiles($gameRoot, "*.log", [System.IO.SearchOption]::AllDirectories)
-          foreach ($l in $logs) {
-            Write-Host "== log: $l"
-            Get-Content $l -Tail 40
+          Write-Host "### config/logs under game"
+          Get-ChildItem D:\game\demo\Windows\MyProject\Saved\Logs -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+          foreach ($l in (Get-ChildItem D:\game\demo\Windows\MyProject\Saved\Logs -Filter *.log -ErrorAction SilentlyContinue)) {
+            Write-Host "== $($l.FullName)  $($l.LastWriteTime)"
+            Get-Content $l.FullName -Tail 60
           }
           Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 5
-          Write-Host "--- dumper after kill ---"
+          Start-Sleep -Seconds 8
+          Write-Host "### dumper tree after kill"
           Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
 
       - name: Collect results
