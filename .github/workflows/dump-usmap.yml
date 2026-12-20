@@ -1,0 +1,102 @@
+name: dump-usmap
+on:
+  workflow_dispatch:
+    inputs:
+      demo_asset:
+        description: "Release asset name containing the Windows demo build"
+        required: false
+        default: "marmalade-demo-win64.zip"
+      demo_tag:
+        description: "Release tag holding the demo asset"
+        required: false
+        default: "usmap-pipeline"
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download demo build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ inputs.demo_tag }}"
+          $asset = "${{ inputs.demo_asset }}"
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/$asset"
+          Write-Host "GET $url"
+          curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o demo.zip $url
+          if (!(Test-Path demo.zip)) { throw "demo download failed" }
+          (Get-Item demo.zip).Length
+
+      - name: Extract demo build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\game | Out-Null
+          Expand-Archive -Path demo.zip -DestinationPath D:\game -Force
+          Get-ChildItem D:\game | Select-Object Name, Length | Format-Table -AutoSize
+          Get-ChildItem D:\game -Recurse -Filter *.exe | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Fetch Dumper-7
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\dumper | Out-Null
+          $ok = $false
+          foreach ($t in @("v7.1.0", "v7.0.1", "v7.0.0")) {
+            curl.exe -s -L --fail --retry 2 -o "D:\dumper\Dumper-7.dll" "https://github.com/Encryqed/Dumper-7/releases/download/$t/Dumper-7.dll"
+            if ((Test-Path "D:\dumper\Dumper-7.dll") -and ((Get-Item "D:\dumper\Dumper-7.dll").Length -gt 100000)) { $ok = $true; Write-Host "got $t"; break }
+          }
+          if (-not $ok) { throw "Dumper-7.dll download failed" }
+          (Get-Item "D:\dumper\Dumper-7.dll").Length
+
+      - name: Launch demo and inject Dumper-7
+        shell: pwsh
+        timeout-minutes: 25
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem D:\game -Recurse -Filter MyProject.exe | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem D:\game -Recurse -Filter UnrealGame.exe | Select-Object -First 1 }
+          if (-not $exe) { throw "no game exe found" }
+          Write-Host "launch: $($exe.FullName)"
+          $launchArgs = @("-nullrhi", "-nosound", "-unattended", "-windowed", "-ResX=320", "-ResY=240", "-log")
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList $launchArgs -WorkingDirectory $exe.DirectoryName -PassThru
+          Start-Sleep -Seconds 30
+          Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
+          python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame,MyProject"
+          Start-Sleep -Seconds 45
+          Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+          Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
+          Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 5
+
+      - name: Collect results
+        shell: pwsh
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force -Path D:\out | Out-Null
+          Get-ChildItem D:\dumper -Recurse -Include *.usmap -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force
+          Get-ChildItem D:\game -Recurse -Include *.log -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force
+          Get-ChildItem D:\out | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usmap-dump
+          path: D:\out\*
+          if-no-files-found: warn
+
+      - name: Upload usmap to release
+        shell: pwsh
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $f = Get-ChildItem D:\out -Filter *.usmap -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $f) { Write-Warning "no usmap produced"; exit 0 }
+          Write-Host "uploading $($f.Name) $($f.Length) bytes"
+          gh release upload "${{ inputs.demo_tag }}" "$($f.FullName)" --clobber --repo "${{ github.repository }}"
