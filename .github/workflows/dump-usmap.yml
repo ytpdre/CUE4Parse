@@ -50,19 +50,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           New-Item -ItemType Directory -Force -Path D:\dumper | Out-Null
-          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Uri "https://api.github.com/repos/Encryqed/Dumper-7/releases/latest"
-          Write-Host "dumper release: $($rel.tag_name)"
-          $z = Join-Path $env:RUNNER_TEMP "d7.zip"
-          curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o $z $rel.zipball_url
-          $asset = $rel.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
-          if ($asset) {
-            curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o $z $asset.browser_download_url
-            Expand-Archive -Path $z -DestinationPath D:\dumper -Force
-          }
-          $dll = Get-ChildItem D:\dumper -Recurse -Filter "Dumper-7.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $dll) { throw "Dumper-7.dll not found" }
-          if ($dll.FullName -ne "D:\dumper\Dumper-7.dll") { Copy-Item $dll.FullName "D:\dumper\Dumper-7.dll" -Force }
-          Write-Host "dll: $((Get-Item D:\dumper\Dumper-7.dll).Length)"
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/Encryqed/Dumper-7/releases/latest"
+          Write-Host "dumper release: $($rel.tag_name) assets=$($rel.assets.Count)"
+          $rel.assets | ForEach-Object { Write-Host ("  asset: " + $_.name + " " + $_.size) }
+          $a = $rel.assets | Where-Object { $_.name -eq "Dumper-7.dll" } | Select-Object -First 1
+          if (-not $a) { $a = $rel.assets | Where-Object { $_.name -like "*Dumper*.dll" } | Select-Object -First 1 }
+          if (-not $a) { throw "no dll asset on release $($rel.tag_name)" }
+          curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o D:\dumper\Dumper-7.dll $a.browser_download_url
+          $pdb = $rel.assets | Where-Object { $_.name -eq "Dumper-7.pdb" } | Select-Object -First 1
+          if ($pdb) { curl.exe -L --fail --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o D:\dumper\Dumper-7.pdb $pdb.browser_download_url }
+          $f = Get-Item D:\dumper\Dumper-7.dll -ErrorAction SilentlyContinue
+          if (-not $f) { throw "Dumper-7.dll missing after download" }
+          Write-Host "dll ok: $($f.Length) bytes"
 
       - name: Run dump
         shell: pwsh
