@@ -86,51 +86,49 @@ jobs:
           if (-not $ok) { throw "Dumper-7.dll download failed" }
           (Get-Item "D:\dumper\Dumper-7.dll").Length
 
-      - name: Try launcher then shared engine
+      - name: Launch shared engine and inject Dumper-7
         shell: pwsh
-        timeout-minutes: 40
+        timeout-minutes: 50
         continue-on-error: true
         run: |
           $w = "D:\game\demo\Windows"
-          $launchArgs = "-nullrhi -nosound -unattended -windowed -log -stdout -nosplash"
+          $launchArgs = "-nullrhi -nosound -unattended -windowed -log -stdout -nosplash -nosafemode"
 
-          Write-Host "### attempt 1: launcher"
-          $p = Start-Process -FilePath "$w\MyProject.exe" -ArgumentList $launchArgs -WorkingDirectory $w -PassThru
-          Start-Sleep -Seconds 25
-          $seen = Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue
-          Write-Host ("alive: " + (($seen | ForEach-Object { $_.ProcessName + ":" + $_.Id }) -join ", "))
-          if ($seen | Where-Object { $_.ProcessName -eq "UnrealGame" }) {
-            Write-Host "### engine already running"
-          } else {
-            Write-Host "### attempt 2: shared engine via junction content"
-            $jp = Join-Path $w "Content\Paks"
-            New-Item -ItemType Directory -Force -Path (Join-Path $w "Content") | Out-Null
-            if (-not (Test-Path -LiteralPath $jp)) {
-              cmd /c mklink /J "$jp" "$w\MyProject\Content\Paks"
-            }
-            Write-Host "junction: $(Test-Path -LiteralPath $jp)"
-            $p2 = Start-Process -FilePath "$w\Engine\Binaries\Win64\UnrealGame.exe" -ArgumentList $launchArgs -WorkingDirectory "$w\Engine\Binaries\Win64" -PassThru
-            Start-Sleep -Seconds 35
-            Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
+          $jp = Join-Path $w "Content\Paks"
+          New-Item -ItemType Directory -Force -Path (Join-Path $w "Content") | Out-Null
+          if (-not (Test-Path -LiteralPath $jp)) {
+            cmd /c mklink /J "$jp" "$w\MyProject\Content\Paks" | Out-Null
           }
+          Write-Host "junction ready: $(Test-Path -LiteralPath $jp)"
+
+          $exe = "$w\Engine\Binaries\Win64\UnrealGame.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory (Split-Path $exe) -PassThru
+          Write-Host "launched pid=$($p.Id)"
+          Start-Sleep -Seconds 60
+          Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet64 | Format-Table -AutoSize
 
           Write-Host "### inject"
-          python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame,MyProject" --wait=45
+          python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame" --wait=60
           Write-Host "inject rc=$LASTEXITCODE"
 
-          Start-Sleep -Seconds 90
+          Start-Sleep -Seconds 150
           Write-Host "### dumper tree"
           Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
-          Write-Host "### config/logs under game"
-          Get-ChildItem D:\game\demo\Windows\MyProject\Saved\Logs -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
-          foreach ($l in (Get-ChildItem D:\game\demo\Windows\MyProject\Saved\Logs -Filter *.log -ErrorAction SilentlyContinue)) {
-            Write-Host "== $($l.FullName)  $($l.LastWriteTime)"
-            Get-Content $l.FullName -Tail 60
-          }
-          Get-Process -Name UnrealGame, MyProject -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 8
+          Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize
+          Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 10
           Write-Host "### dumper tree after kill"
           Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+          foreach ($d in @("D:\game\demo\Windows\Saved\Logs", "D:\game\demo\Windows\MyProject\Saved\Logs")) {
+            if (Test-Path -LiteralPath $d) {
+              Write-Host "### logs in $d"
+              Get-ChildItem $d -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+              foreach ($l in (Get-ChildItem $d -Filter *.log -ErrorAction SilentlyContinue)) {
+                Write-Host "== $($l.FullName) $($l.LastWriteTime)"
+                Get-Content $l.FullName -Tail 40
+              }
+            }
+          }
 
       - name: Collect results
         shell: pwsh
@@ -139,6 +137,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path D:\out | Out-Null
           Get-ChildItem D:\dumper -Recurse -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
           Get-ChildItem D:\game -Recurse -Filter *.log -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
+          Get-ChildItem D:\dumper -Recurse -Filter *.hpp -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\out -Force -ErrorAction SilentlyContinue
           Get-ChildItem D:\out | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Upload artifact
