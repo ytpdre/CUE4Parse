@@ -86,69 +86,64 @@ jobs:
           if (-not $ok) { throw "Dumper-7.dll download failed" }
           (Get-Item "D:\dumper\Dumper-7.dll").Length
 
-      - name: Launch engine in standard layout and inject Dumper-7
+      - name: Launch engine in place and inject Dumper-7
         shell: pwsh
         timeout-minutes: 50
         continue-on-error: true
         run: |
-          $w = "D:\game\demo\Windows"
-          New-Item -ItemType Directory -Force -Path D:\out | Out-Null
-          $log = "D:\out\unrealgame.log"
-          $launchArgs = "-abslog=$log -fullstdoutlog -nullrhi -nosound -unattended -windowed -ResX=1280 -ResY=720 -nosplash -nosafemode"
+                  shell: pwsh
+                  timeout-minutes: 50
+                  continue-on-error: true
+                  run: |
+                    $w = "D:\game\demo\Windows"
+                    New-Item -ItemType Directory -Force -Path D:\out | Out-Null
+                    $log = "D:\out\unrealgame.log"
+                    $launchArgs = "-abslog=$log -nosplash -nosafemode -nullrhi -nosound -unattended -windowed -ResX=1280 -ResY=720"
 
-          $dst = "$w\MyProject\Binaries\Win64"
-          New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          Copy-Item "$w\Engine\Binaries\Win64\UnrealGame.exe" "$dst\MyProject.exe" -Force
-          Get-ChildItem "$w\Engine\Binaries\Win64" -Filter *.dll -ErrorAction SilentlyContinue | Copy-Item -Destination $dst -Force
-          Write-Host "staged: $((Get-Item "$dst\MyProject.exe").Length)"
-          Write-Host "=== layout of $dst ==="
-          [System.IO.Directory]::GetFiles($dst) | ForEach-Object { Write-Host ("  " + [System.IO.Path]::GetFileName($_) + " " + (Get-Item -LiteralPath $_).Length) }
-          Write-Host "=== project content ==="
-          [System.IO.Directory]::GetFileSystemEntries("$w\MyProject\Content") | ForEach-Object { Write-Host "  $_" }
+                    $jp = Join-Path $w "Content\Paks"
+                    New-Item -ItemType Directory -Force -Path (Join-Path $w "Content") | Out-Null
+                    if (-not (Test-Path -LiteralPath $jp)) {
+                      cmd /c mklink /J "$jp" "$w\MyProject\Content\Paks" | Out-Null
+                    }
+                    Write-Host "junction: $(Test-Path -LiteralPath $jp)"
 
-          $p = Start-Process -FilePath "$dst\MyProject.exe" -ArgumentList $launchArgs -WorkingDirectory $dst -PassThru `
-                -RedirectStandardOutput "D:\out\ug_stdout.txt" -RedirectStandardError "D:\out\ug_stderr.txt"
-          Write-Host "launched pid=$($p.Id)"
-          Start-Sleep -Seconds 45
+                    $exe = "$w\Engine\Binaries\Win64\UnrealGame.exe"
+                    $cwd = Split-Path $exe
+                    $p = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $cwd -PassThru
+                    Write-Host "launched pid=$($p.Id) cwd=$cwd"
+                    Start-Sleep -Seconds 40
 
-          Write-Host "### process state"
-          foreach ($q in (Get-Process -Name MyProject, UnrealGame -ErrorAction SilentlyContinue)) {
-            Write-Host ("  {0} pid={1} ws={2} exited={3}" -f $q.ProcessName, $q.Id, $q.WorkingSet64, $q.HasExited)
-            $mods = $q.Modules | Where-Object { $_.ModuleName -like "Dumper*" } | ForEach-Object { $_.ModuleName }
-            Write-Host ("  dumper modules: " + (($mods) -join ","))
-          }
+                    Write-Host "### state at 40s"
+                    foreach ($q in (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) {
+                      Write-Host ("  pid={0} ws={1} exited={2}" -f $q.Id, $q.WorkingSet64, $q.HasExited)
+                    }
+                    Write-Host "### log size: $((Get-Item $log -ErrorAction SilentlyContinue).Length)"
+                    if (Test-Path $log) { Get-Content $log -Tail 25 }
 
-          Write-Host "### inject"
-          python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "MyProject,UnrealGame" --wait=40
-          Write-Host "inject rc=$LASTEXITCODE"
+                    Write-Host "### inject"
+                    python .github/scripts/inject.py "D:\dumper\Dumper-7.dll" "UnrealGame" --wait=30
+                    Write-Host "inject rc=$LASTEXITCODE"
 
-          Start-Sleep -Seconds 20
-          Write-Host "### module check after inject"
-          foreach ($q in (Get-Process -Name MyProject, UnrealGame -ErrorAction SilentlyContinue)) {
-            $mods = $q.Modules | Where-Object { $_.ModuleName -like "Dumper*" } | ForEach-Object { $_.FileName }
-            Write-Host ("  pid={0} dumper={1} exited={2}" -f $q.Id, (($mods) -join ","), $q.HasExited)
-          }
+                    Start-Sleep -Seconds 15
+                    Write-Host "### tasklist module check"
+                    tasklist /m /fi "IMAGENAME eq UnrealGame.exe"
+                    Write-Host "### dumper dir + cwd dir"
+                    Get-ChildItem D:\dumper -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+                    Get-ChildItem $cwd -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*.exe" } | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
 
-          for ($i = 1; $i -le 6; $i++) {
-            Start-Sleep -Seconds 25
-            Write-Host "### tick $i  $(Get-Date -Format o)"
-            Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
-            foreach ($q in (Get-Process -Name MyProject, UnrealGame -ErrorAction SilentlyContinue)) {
-              Write-Host ("  pid={0} exited={1} ws={2}" -f $q.Id, $q.HasExited, $q.WorkingSet64)
-            }
-          }
+                    for ($i = 1; $i -le 8; $i++) {
+                      Start-Sleep -Seconds 20
+                      $alive = (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) -ne $null
+                      Write-Host "### tick $i alive=$alive  $(Get-Date -Format o)"
+                      Get-ChildItem D:\dumper -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize
+                      Get-ChildItem $cwd -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*.exe" -and $_.LastWriteTime -gt (Get-Date).AddMinutes(-20) } | Select-Object Name, Length | Format-Table -AutoSize
+                    }
 
-          Write-Host "### game log tail"
-          if (Test-Path -LiteralPath $log) { Get-Content $log -Tail 80 } else { Write-Host "(missing $log)" }
-          Write-Host "### stdout tail"
-          if (Test-Path "D:\out\ug_stdout.txt") { Get-Content "D:\out\ug_stdout.txt" -Tail 40 }
-          Write-Host "### stderr tail"
-          if (Test-Path "D:\out\ug_stderr.txt") { Get-Content "D:\out\ug_stderr.txt" -Tail 40 }
-
-          Get-Process -Name MyProject, UnrealGame -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 10
-          Write-Host "### dumper tree final"
-          Get-ChildItem D:\dumper -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+                    Write-Host "### final log tail"
+                    if (Test-Path $log) { Get-Content $log -Tail 60 } else { Write-Host "(missing $log)" }
+                    Write-Host "### logs under Windows\Saved"
+                    Get-ChildItem "$w\Saved\Logs" -ErrorAction SilentlyContinue | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+                    Get-Process -Name UnrealGame -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Collect results
         shell: pwsh
