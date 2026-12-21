@@ -1,5 +1,10 @@
 name: dump-usmap
 on:
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/dump-usmap.yml"
+      - ".github/scripts/run_dump.ps1"
   workflow_dispatch:
     inputs:
       demo_asset:
