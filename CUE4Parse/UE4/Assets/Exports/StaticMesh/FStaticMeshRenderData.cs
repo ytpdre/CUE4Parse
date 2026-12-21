@@ -60,9 +60,7 @@ public class FStaticMeshRenderData
         }
         else
         {
-            Serilog.Log.Information("[t2] rd.beforeLODs pos={P}", Ar.Position);
         LODs = Ar.ReadArray(() => new FStaticMeshLODResources(Ar));
-        Serilog.Log.Information("[t2] rd.afterLODs n={N} pos={P}", LODs.Length, Ar.Position);
             if (Ar.Game < GAME_UE4_0) return;
         }
 
@@ -86,9 +84,7 @@ public class FStaticMeshRenderData
                 }
             }
 
-            Serilog.Log.Information("[t2] rd.beforeInline pos={P}", Ar.Position);
             if (Ar.Game is not (GAME_UE5_EA_Legacy or GAME_UE5_EA)) SerializeInlineDataRepresentations(Ar);
-            Serilog.Log.Information("[t2] rd.afterInline pos={P}", Ar.Position);
         }
 
         if (Ar.Game is GAME_HonorofKingsWorld &&
