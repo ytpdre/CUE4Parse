@@ -69,6 +69,23 @@ internal static class Program
             Console.WriteLine(ex.StackTrace);
         }
 
+        Console.WriteLine("[fs] " + string.Join(", ", Directory.GetFiles(pakDir).Select(f => Path.GetFileName(f) + "=" + new FileInfo(f).Length)));
+
+        var pt = provider.GetType();
+        Console.WriteLine("[api] " + string.Join(",", pt.GetMethods().Where(m => !m.IsSpecialName).Select(m => m.Name).Distinct().OrderBy(x => x).Take(120)));
+
+        foreach (var mname in new[] { "Mount", "MountVfs", "ReadScriptData" })
+        {
+            var mi = pt.GetMethod(mname, Type.EmptyTypes);
+            if (mi == null) continue;
+            try { mi.Invoke(provider, null); Console.WriteLine("[mount] " + mname + " ok"); }
+            catch (Exception ex)
+            {
+                var inner = ex.InnerException ?? ex;
+                Console.WriteLine("[mount-error] " + mname + " -> " + inner.GetType().Name + ": " + inner.Message);
+            }
+        }
+
         var keys = provider.Files.Keys.ToList();
         Console.WriteLine("[files] total=" + keys.Count);
 
