@@ -149,7 +149,7 @@ internal static class Program
                     foreach (var mm in exports.OfType<UStaticMesh>())
                     {
                         Console.WriteLine($"[mesh] {mm.Name} props={mm.Properties.Count} cooked={mm.bCooked} mats={(mm.Materials?.Length ?? 0)}");
-                        Console.WriteLine("[mesh-props] " + string.Join(",", mm.Properties.Keys.Select(k => k.Text)));
+                        Console.WriteLine("[mesh-props] " + string.Join(",", mm.Properties.Select(p => p.Name.Text)));
                     }
                 var meshes = exports.OfType<UStaticMesh>().ToList();
                 Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
