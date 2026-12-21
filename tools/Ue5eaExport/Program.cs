@@ -131,37 +131,37 @@ internal static class Program
         foreach (var t in Targets)
         {
             var preferred = "/" + t + "/" + t + ".uasset";
-            var pkgKey = keys.FirstOrDefault(k => k.EndsWith(preferred, StringComparison.OrdinalIgnoreCase));
-            if (pkgKey == null)
-            {
-                pkgKey = keys.FirstOrDefault(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0
-                                                  && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase));
-            }
-            if (pkgKey == null)
+            var pkgKeys = new List<string>();
+            var pref = keys.FirstOrDefault(k => k.EndsWith(preferred, StringComparison.OrdinalIgnoreCase));
+            if (pref != null) pkgKeys.Add(pref);
+            else pkgKeys.AddRange(keys.Where(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0
+                                                  && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)));
+            if (pkgKeys.Count == 0)
             {
                 Console.WriteLine("[skip] " + t + ": no uasset");
                 continue;
             }
-
-            try
+            Console.WriteLine("[scan] " + t + ": " + pkgKeys.Count + " uasset candidates");
+            foreach (var pkgKey in pkgKeys)
             {
-                var exports = provider.LoadPackage(pkgKey).GetExports().ToList();
-                    foreach (var mm in exports.OfType<UStaticMesh>())
-                    {
-                        Console.WriteLine($"[mesh] {mm.Name} props={mm.Properties.Count} cooked={mm.bCooked} mats={(mm.Materials?.Length ?? 0)}");
-                        Console.WriteLine("[mesh-props] " + string.Join(",", mm.Properties.Select(p => p.Name.Text)));
-                    }
-                var meshes = exports.OfType<UStaticMesh>().ToList();
-                Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
-                foreach (var mesh in meshes)
+                try
                 {
-                    session.Add(mesh);
-                    queued++;
+                    var exports = provider.LoadPackage(pkgKey).GetExports().ToList();
+                    var meshes = exports.OfType<UStaticMesh>().ToList();
+                    if (meshes.Count == 0) continue;
+                    Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
+                    foreach (var mesh in meshes)
+                    {
+                        Console.WriteLine("[mesh] " + mesh.Name + " mats=" + (mesh.Materials?.Length ?? 0)
+                            + " props=" + mesh.Properties.Count);
+                        session.Add(mesh);
+                        queued++;
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[error] " + t + " load failed: " + ex.GetType().Name + ": " + ex.Message);
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[error] " + pkgKey + " : " + ex.GetType().Name + ": " + ex.Message);
+                }
             }
         }
 
