@@ -66,28 +66,6 @@ public class FStaticMeshLODResources
         {
             MaxDeviation = Ar.Read<float>();
         }
-        Serilog.Log.Information("[trace] lod.secCount={C} maxDev={D} endPos={P}", Sections.Length, MaxDeviation, Ar.Position);
-        if (Ar.Game is GAME_UE5_EA_Legacy or GAME_UE5_EA)
-        {
-            var _scanBase = Ar.Position;
-            for (var _sh = 0; _sh <= 96; _sh++)
-            {
-                try
-                {
-                    Ar.Position = _scanBase + _sh;
-                    var _a = Ar.Read<byte>();
-                    var _b = Ar.Read<byte>();
-                    Serilog.Log.Information("[scan] sh={S} a={A} b={B}", _sh, _a, _b);
-                    if (_a <= 1 && _b <= 1)
-                    {
-                        Serilog.Log.Information("[scan] HIT sh={S}", _sh);
-                        break;
-                    }
-                }
-                catch { break; }
-            }
-            Ar.Position = _scanBase;
-        }
 
         if (Ar.Game is GAME_ThePathless or GAME_ARKSurvivalAscended or GAME_MonsterHunterOutlanders) Ar.Position += 4;
         if (Ar.Game == GAME_NeedForSpeedMobile)
