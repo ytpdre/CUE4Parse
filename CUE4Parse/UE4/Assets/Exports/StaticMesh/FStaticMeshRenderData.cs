@@ -87,7 +87,7 @@ public class FStaticMeshRenderData
             }
 
             Serilog.Log.Information("[t2] rd.beforeInline pos={P}", Ar.Position);
-            SerializeInlineDataRepresentations(Ar);
+            if (Ar.Game is not (GAME_UE5_EA_Legacy or GAME_UE5_EA)) SerializeInlineDataRepresentations(Ar);
             Serilog.Log.Information("[t2] rd.afterInline pos={P}", Ar.Position);
         }
 
