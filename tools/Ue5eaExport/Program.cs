@@ -59,6 +59,21 @@ internal static class Program
         {
             provider.MappingsContainer = new FileUsmapTypeMappingsProvider(usmapPath);
             Console.WriteLine("[usmap] attached " + usmapPath);
+            try
+            {
+                var tm = (provider.MappingsContainer as CUE4Parse.MappingsProvider.AbstractTypeMappingsProvider)?.MappingsForGame;
+                if (tm != null && tm.Types.TryGetValue("StaticMesh", out var sm))
+                {
+                    var total = sm.CountProperties(true);
+                    Console.WriteLine($"[usmap] StaticMesh own={sm.PropertyCount} dict={sm.Properties.Count} total={total} super={sm.SuperType}");
+                    var sb = new System.Text.StringBuilder();
+                    for (var i = 0; i < total; i++)
+                        sb.Append(sm.TryGetValue(i, out var pi) ? $"{i}={pi.Name}({pi.MappingType.Type}) " : $"{i}=? ");
+                    Console.WriteLine("[usmap] " + sb);
+                }
+                else Console.WriteLine("[usmap] StaticMesh mapping missing, types=" + (tm?.Types.Count ?? -1));
+            }
+            catch (Exception e) { Console.WriteLine("[usmap-diag] " + e.GetType().Name + ": " + e.Message); }
         }
         else
         {
@@ -131,6 +146,11 @@ internal static class Program
             try
             {
                 var exports = provider.LoadPackage(pkgKey).GetExports().ToList();
+                    foreach (var mm in exports.OfType<UStaticMesh>())
+                    {
+                        Console.WriteLine($"[mesh] {mm.Name} props={mm.Properties.Count} cooked={mm.bCooked} mats={(mm.Materials?.Length ?? 0)}");
+                        Console.WriteLine("[mesh-props] " + string.Join(",", mm.Properties.Keys.Select(k => k.Text)));
+                    }
                 var meshes = exports.OfType<UStaticMesh>().ToList();
                 Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
                 foreach (var mesh in meshes)
