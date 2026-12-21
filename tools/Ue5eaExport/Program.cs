@@ -3,14 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using CUE4Parse;
 using CUE4Parse.FileProvider;
-using CUE4Parse.MappingsProvider;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Options;
-using Serilog;
 
 internal static class Program
 {
@@ -24,16 +23,12 @@ internal static class Program
             return 2;
         }
 
-        Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateLogger();
-        CUE4ParseLog.UseLogger(Log.Logger);
-
         var pakDir = Path.GetFullPath(args[0]);
         var usmapPath = Path.GetFullPath(args[1]);
         var outDir = Path.GetFullPath(args[2]);
         Directory.CreateDirectory(outDir);
 
-        Console.WriteLine($"[cfg] pakDir={pakDir}");
-        foreach (var f in Directory.GetFiles(pakDir).Take(20)) Console.WriteLine("  raw: " + Path.GetFileName(f));
+        Console.WriteLine("[cfg] pakDir=" + pakDir);
 
         var provider = new DefaultFileProvider(pakDir, SearchOption.TopDirectoryOnly, true,
             new VersionContainer(EGame.GAME_UE5_EA_Legacy));
@@ -41,44 +36,47 @@ internal static class Program
         if (File.Exists(usmapPath))
         {
             provider.MappingsContainer = new FileUsmapTypeMappingsProvider(usmapPath);
-            Console.WriteLine($"[usmap] attached {usmapPath} ({new FileInfo(usmapPath).Length} bytes)");
+            Console.WriteLine("[usmap] attached " + usmapPath);
         }
         else
         {
-            Console.WriteLine("[usmap] NOT FOUND, falling back to internal mappings");
+            Console.WriteLine("[usmap] NOT FOUND, using internal mappings");
         }
 
         provider.Initialize();
         var keys = provider.Files.Keys.ToList();
-        Console.WriteLine($"[files] total={keys.Count}");
+        Console.WriteLine("[files] total=" + keys.Count);
 
         foreach (var t in Targets)
         {
             var hits = keys.Where(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-            Console.WriteLine($"=== {t} candidates: {hits.Count} ===");
-            foreach (var h in hits.Take(20)) Console.WriteLine("  " + h);
+            Console.WriteLine("=== " + t + " candidates: " + hits.Count);
+            foreach (var h in hits.Take(15)) Console.WriteLine("  " + h);
         }
 
         var anyHits = keys.Where(k => Targets.Any(t => k.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
         if (anyHits.Count == 0)
         {
-            Console.WriteLine("[warn] no target path matched; dumping first 40 keys for inspection");
+            Console.WriteLine("[warn] no target path matched, dumping samples");
             foreach (var k in keys.Take(40)) Console.WriteLine("  sample: " + k);
             return 3;
         }
 
         var session = new ExportSession();
-        var queued = new List<string>();
+        var queued = 0;
 
         foreach (var t in Targets)
         {
-            var preferred = $"/{t}/{t}.uasset";
-            var pkgKey = keys.FirstOrDefault(k => k.EndsWith(preferred, StringComparison.OrdinalIgnoreCase))
-                         ?? keys.FirstOrDefault(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0
-                                                     && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase));
+            var preferred = "/" + t + "/" + t + ".uasset";
+            var pkgKey = keys.FirstOrDefault(k => k.EndsWith(preferred, StringComparison.OrdinalIgnoreCase));
             if (pkgKey == null)
             {
-                Console.WriteLine($"[skip] {t}: no uasset package found");
+                pkgKey = keys.FirstOrDefault(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0
+                                                  && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase));
+            }
+            if (pkgKey == null)
+            {
+                Console.WriteLine("[skip] " + t + ": no uasset");
                 continue;
             }
 
@@ -86,23 +84,23 @@ internal static class Program
             {
                 var exports = provider.LoadPackage(pkgKey).GetExports();
                 var meshes = exports.OfType<UStaticMesh>().ToList();
-                Console.WriteLine($"[load] {t} <- {pkgKey} exports={exports.Count} staticMeshes={meshes.Count}");
+                Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
                 foreach (var mesh in meshes)
                 {
                     session.Add(mesh);
-                    queued.Add(mesh.GetType().Name + ":" + mesh.Name);
+                    queued++;
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[error] {t} load failed: {ex.GetType().Name}: {ex.Message}");
+                Console.WriteLine("[error] " + t + " load failed: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
 
-        Console.WriteLine($"[queue] {queued.Count} -> {string.Join(", ", queued)}");
-        if (queued.Count == 0)
+        Console.WriteLine("[queue] " + queued);
+        if (queued == 0)
         {
-            Console.WriteLine("[fail] nothing queued for export");
+            Console.WriteLine("[fail] nothing queued");
             return 4;
         }
 
@@ -115,14 +113,13 @@ internal static class Program
             exportMorphTargets: true);
 
         var results = await session.RunAsync(outDir, options);
-        Console.WriteLine($"[run] results={results.Count}");
+        Console.WriteLine("[run] results=" + results.Count);
 
         var glbs = Directory.GetFiles(outDir, "*.glb", SearchOption.AllDirectories).ToList();
         var pngs = Directory.GetFiles(outDir, "*.png", SearchOption.AllDirectories).ToList();
-        Console.WriteLine($"[out] glb={glbs.Count} png={pngs.Count}");
-        foreach (var g in glbs) Console.WriteLine($"  glb: {g} ({new FileInfo(g).Length} bytes)");
-        File.WriteAllLines(Path.Combine(outDir, "manifest.txt"),
-            glbs.Select(g => $"{g}\t{new FileInfo(g).Length}"));
+        Console.WriteLine("[out] glb=" + glbs.Count + " png=" + pngs.Count);
+        foreach (var g in glbs) Console.WriteLine("  glb: " + g + " (" + new FileInfo(g).Length + " bytes)");
+        File.WriteAllLines(Path.Combine(outDir, "manifest.txt"), glbs.Select(g => g + "\t" + new FileInfo(g).Length));
 
         return glbs.Count > 0 ? 0 : 5;
     }
