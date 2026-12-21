@@ -108,21 +108,9 @@ public class FStaticMeshRenderData
 
             if (Ar.Game is GAME_UE5_EA_Legacy or GAME_UE5_EA)
             {
-                var _b0 = Ar.Position;
-                Serilog.Log.Information("[scan2] start pos={P} stripped={S}", _b0, stripped);
-                for (var _sh = 0; _sh <= 96; _sh++)
-                {
-                    try
-                    {
-                        Ar.Position = _b0 + _sh;
-                        var _v = Ar.Read<byte>();
-                        var _r = 0;
-                        if (_v == 1) { _ = new FDistanceFieldVolumeData5(Ar); _r = 1; }
-                        Serilog.Log.Information("[scan2] sh={S} v={V} dfd={R} after={A}", _sh, _v, _r, Ar.Position);
-                    }
-                    catch (Exception _ex) { Serilog.Log.Information("[scan2] sh={S} fail={M}", _sh, _ex.Message); }
-                }
-                Ar.Position = _b0;
+                Bounds = default;
+                Serilog.Log.Information("[trace] rd.eaTailSkip pos={P}", Ar.Position);
+                return;
             }
             if (!stripped)
             {
