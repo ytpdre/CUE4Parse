@@ -130,12 +130,20 @@ internal static class Program
 
         foreach (var t in Targets)
         {
-            var preferred = "/" + t + "/" + t + ".uasset";
             var pkgKeys = new List<string>();
-            var pref = keys.FirstOrDefault(k => k.EndsWith(preferred, StringComparison.OrdinalIgnoreCase));
-            if (pref != null) pkgKeys.Add(pref);
-            else pkgKeys.AddRange(keys.Where(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0
-                                                  && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)));
+            if (t.Contains("/"))
+            {
+                pkgKeys.AddRange(keys.Where(k => k.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0
+                                              && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)));
+            }
+            else
+            {
+                var preferred = "/" + t + "/" + t + ".uasset";
+                var pref = keys.FirstOrDefault(k => k.EndsWith(preferred, StringComparison.OrdinalIgnoreCase));
+                if (pref != null) pkgKeys.Add(pref);
+                else pkgKeys.AddRange(keys.Where(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0
+                                                      && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)));
+            }
             if (pkgKeys.Count == 0)
             {
                 Console.WriteLine("[skip] " + t + ": no uasset");
