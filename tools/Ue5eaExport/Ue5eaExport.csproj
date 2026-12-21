@@ -12,9 +12,4 @@
     <ProjectReference Include="..\..\CUE4Parse\CUE4Parse.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Serilog" />
-    <PackageReference Include="Serilog.Sinks.Console" />
-  </ItemGroup>
-
 </Project>
