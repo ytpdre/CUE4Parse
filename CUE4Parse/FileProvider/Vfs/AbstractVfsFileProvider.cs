@@ -530,7 +530,16 @@ namespace CUE4Parse.FileProvider.Vfs
             if (ioStoreReader.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase) ||
                 ioStoreReader.Name.Equals("global_console_win.utoc", StringComparison.OrdinalIgnoreCase))
             {
-                GlobalData = new IoGlobalData(ioStoreReader);
+                try
+                {
+                    GlobalData = new IoGlobalData(ioStoreReader);
+                }
+                catch (Exception e)
+                {
+                    // UE5 EA style containers ship a global.utoc without ScriptObjects chunk.
+                    // Not having global data must not abort mounting every other container.
+                    Log.Warning("Failed to read IoGlobalData from {0}: {1}", ioStoreReader.Name, e.Message);
+                }
             }
         }
 
