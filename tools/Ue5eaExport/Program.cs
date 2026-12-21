@@ -113,7 +113,7 @@ internal static class Program
 
         try
         {
-            var rawDir = Path.Combine(outDir, "raw");
+            var rawDir = Path.Combine(Path.GetDirectoryName(outDir) ?? outDir, "raw");
             Directory.CreateDirectory(rawDir);
             var dumped = 0;
             foreach (var k in keys.Where(k => k.IndexOf("Geometry/Meshes/tex_", StringComparison.OrdinalIgnoreCase) >= 0
