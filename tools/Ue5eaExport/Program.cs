@@ -8,6 +8,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Options;
@@ -156,13 +157,34 @@ internal static class Program
                 {
                     var exports = provider.LoadPackage(pkgKey).GetExports().ToList();
                     var meshes = exports.OfType<UStaticMesh>().ToList();
-                    if (meshes.Count == 0) continue;
-                    Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
+                    var textures = exports.OfType<UTexture>().ToList();
+                    var mats = exports.OfType<UMaterialInterface>().ToList();
+                    if (meshes.Count == 0 && textures.Count == 0 && mats.Count == 0) continue;
+                    Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count + " tex=" + textures.Count + " mats=" + mats.Count);
                     foreach (var mesh in meshes)
                     {
                         Console.WriteLine("[mesh] " + mesh.Name + " mats=" + (mesh.Materials?.Length ?? 0)
                             + " props=" + mesh.Properties.Count);
                         session.Add(mesh);
+                        queued++;
+                    }
+                    foreach (var tex in textures)
+                    {
+                        try
+                        {
+                            var pd = tex.PlatformData;
+                            Console.WriteLine("[tex] " + tex.Name + " fmt=" + (pd != null && pd.Mips.Length > 0 ? pd.Mips[0].PixelFormat.ToString() : "?")
+                                + " mips=" + (pd?.Mips.Length ?? 0)
+                                + " size=" + (pd != null && pd.Mips.Length > 0 ? pd.Mips[0].SizeX + "x" + pd.Mips[0].SizeY : "?"));
+                        }
+                        catch (Exception te) { Console.WriteLine("[tex-diag] " + tex.Name + " " + te.GetType().Name + ": " + te.Message); }
+                        session.Add(tex);
+                        queued++;
+                    }
+                    foreach (var mat in mats)
+                    {
+                        Console.WriteLine("[mat] " + mat.Name + " cls=" + mat.ExportType);
+                        session.Add(mat);
                         queued++;
                     }
                 }
@@ -197,6 +219,6 @@ internal static class Program
         foreach (var g in glbs) Console.WriteLine("  glb: " + g + " (" + new FileInfo(g).Length + " bytes)");
         File.WriteAllLines(Path.Combine(outDir, "manifest.txt"), glbs.Select(g => g + "\t" + new FileInfo(g).Length));
 
-        return glbs.Count > 0 ? 0 : 5;
+        return (glbs.Count + pngs.Count) > 0 ? 0 : 5;
     }
 }
