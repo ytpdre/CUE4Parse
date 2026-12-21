@@ -60,9 +60,7 @@ public class FStaticMeshRenderData
         }
         else
         {
-        Serilog.Log.Information("[trace] rd.beforeLODs pos={P0}", Ar.Position);
             LODs = Ar.ReadArray(() => new FStaticMeshLODResources(Ar));
-        Serilog.Log.Information("[trace] rd.afterLODs pos={P0}", Ar.Position);
             if (Ar.Game < GAME_UE4_0) return;
         }
 
@@ -71,14 +69,11 @@ public class FStaticMeshRenderData
         if (Ar.Game >= GAME_UE4_23)
         {
             var numInlinedLODs = Ar.Read<byte>();
-        Serilog.Log.Information("[trace] rd.afterNumInlined pos={P0}", Ar.Position);
         }
 
-        Serilog.Log.Information("[trace] rd.beforeUE5 pos={P0}", Ar.Position);
         if (Ar.Game >= GAME_UE5_0)
         {
             NaniteResources = new FNaniteResources(Ar);
-        Serilog.Log.Information("[trace] rd.afterNanite pos={P0}", Ar.Position);
 
             if (Ar.Game is >= GAME_UE5_5 or GAME_SilverPalace)
             {
@@ -89,9 +84,7 @@ public class FStaticMeshRenderData
                 }
             }
 
-        Serilog.Log.Information("[trace] rd.beforeInlineData pos={P0}", Ar.Position);
             SerializeInlineDataRepresentations(Ar);
-        Serilog.Log.Information("[trace] rd.afterInlineData pos={P0}", Ar.Position);
         }
 
         if (Ar.Game is GAME_HonorofKingsWorld &&
@@ -113,6 +106,24 @@ public class FStaticMeshRenderData
                 }
             }
 
+            if (Ar.Game is GAME_UE5_EA_Legacy or GAME_UE5_EA)
+            {
+                var _b0 = Ar.Position;
+                Serilog.Log.Information("[scan2] start pos={P} stripped={S}", _b0, stripped);
+                for (var _sh = 0; _sh <= 96; _sh++)
+                {
+                    try
+                    {
+                        Ar.Position = _b0 + _sh;
+                        var _v = Ar.Read<byte>();
+                        var _r = 0;
+                        if (_v == 1) { _ = new FDistanceFieldVolumeData5(Ar); _r = 1; }
+                        Serilog.Log.Information("[scan2] sh={S} v={V} dfd={R} after={A}", _sh, _v, _r, Ar.Position);
+                    }
+                    catch (Exception _ex) { Serilog.Log.Information("[scan2] sh={S} fail={M}", _sh, _ex.Message); }
+                }
+                Ar.Position = _b0;
+            }
             if (!stripped)
             {
                 for (var i = 0; i < LODs.Length; i++)
@@ -120,7 +131,6 @@ public class FStaticMeshRenderData
                     var bValid = Ar.ReadBoolean();
                     if (bValid)
                     {
-        Serilog.Log.Information("[trace] rd.beforeDFD pos={P0}", Ar.Position);
                         if (Ar.Game is >= GAME_UE5_0 or GAME_TerminullBrigade or GAME_WutheringWaves)
                         {
                             _ = new FDistanceFieldVolumeData5(Ar);
@@ -135,7 +145,6 @@ public class FStaticMeshRenderData
                         _ = Ar.ReadArray(() => new FDistanceFieldVolumeData5(Ar));
                 }
             }
-        Serilog.Log.Information("[trace] rd.afterDFD pos={P0}", Ar.Position);
         }
 
         if (Ar.Game is GAME_ArenaBreakoutInfinite)
@@ -154,9 +163,7 @@ public class FStaticMeshRenderData
             }
         }
 
-        Serilog.Log.Information("[trace] rd.beforeBounds pos={P0}", Ar.Position);
         Bounds = new FBoxSphereBounds(Ar);
-        Serilog.Log.Information("[trace] rd.afterBounds pos={P0}", Ar.Position);
         foreach (var lod in LODs)
         {
             lod.PositionVertexBuffer?.ApplyBounds(Bounds);
