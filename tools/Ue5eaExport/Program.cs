@@ -111,6 +111,35 @@ internal static class Program
         var keys = provider.Files.Keys.ToList();
         Console.WriteLine("[files] total=" + keys.Count);
 
+        try
+        {
+            var rawDir = Path.Combine(outDir, "raw");
+            Directory.CreateDirectory(rawDir);
+            var dumped = 0;
+            foreach (var k in keys.Where(k => k.IndexOf("Geometry/Meshes/tex_", StringComparison.OrdinalIgnoreCase) >= 0
+                                              && k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                var baseName = Path.GetFileNameWithoutExtension(k);
+                foreach (var ext in new[] { "uasset", "uexp", "ubulk" })
+                {
+                    var vk = Path.ChangeExtension(k, ext);
+                    try
+                    {
+                        if (!provider.Files.ContainsKey(vk)) continue;
+                        var ar = provider.CreateReader(vk);
+                        var len = (int) ar.Length();
+                        var data = ar.ReadBytes(len);
+                        File.WriteAllBytes(Path.Combine(rawDir, baseName + "." + ext), data);
+                        Console.WriteLine("[raw] " + baseName + "." + ext + " " + data.Length);
+                        dumped++;
+                    }
+                    catch (Exception re) { Console.WriteLine("[raw-err] " + baseName + "." + ext + " " + re.GetType().Name + ": " + re.Message); }
+                }
+            }
+            Console.WriteLine("[raw] total=" + dumped);
+        }
+        catch (Exception ex) { Console.WriteLine("[raw-fail] " + ex.GetType().Name + ": " + ex.Message); }
+
         foreach (var t in Targets)
         {
             var hits = keys.Where(k => k.IndexOf("/" + t + "/", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
