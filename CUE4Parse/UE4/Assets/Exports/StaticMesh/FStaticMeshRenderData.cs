@@ -108,8 +108,26 @@ public class FStaticMeshRenderData
 
             if (Ar.Game is GAME_UE5_EA_Legacy or GAME_UE5_EA)
             {
-                Bounds = default;
-                Serilog.Log.Information("[trace] rd.eaTailSkip pos={P}", Ar.Position);
+                var vs = LODs.Length > 0 ? LODs[0].PositionVertexBuffer?.Verts : null;
+                if (vs is { Length: > 0 })
+                {
+                    double x0 = vs[0].X, y0 = vs[0].Y, z0 = vs[0].Z;
+                    double x1 = x0, y1 = y0, z1 = z0;
+                    foreach (var v in vs)
+                    {
+                        if (v.X < x0) x0 = v.X; else if (v.X > x1) x1 = v.X;
+                        if (v.Y < y0) y0 = v.Y; else if (v.Y > y1) y1 = v.Y;
+                        if (v.Z < z0) z0 = v.Z; else if (v.Z > z1) z1 = v.Z;
+                    }
+                    var _o = new FVector((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                    var _e = new FVector((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2);
+                    Bounds = new FBoxSphereBounds(_o, _e, (float) System.Math.Sqrt(_e.X * _e.X + _e.Y * _e.Y + _e.Z * _e.Z));
+                }
+                else
+                {
+                    Bounds = new FBoxSphereBounds(new FVector(0, 0, 0), new FVector(1, 1, 1), 1f);
+                }
+                Serilog.Log.Information("[trace] rd.eaTailSkip bounds={B} pos={P}", Bounds, Ar.Position);
                 return;
             }
             if (!stripped)
