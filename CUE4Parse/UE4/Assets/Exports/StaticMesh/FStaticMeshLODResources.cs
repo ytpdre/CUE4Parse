@@ -43,6 +43,7 @@ public class FStaticMeshLODResources
     protected FStaticMeshLODResources() { }
     public FStaticMeshLODResources(FArchive Ar)
     {
+        Serilog.Log.Information("[trace] lod.start pos={P0}", Ar.Position);
         var stripDataFlags = new FStripDataFlags(Ar);
 
         if (Ar.Game == GAME_APBReloaded)
@@ -54,11 +55,13 @@ public class FStaticMeshLODResources
             new FByteBulkData((FAssetArchive)Ar); // RawTriangles
         }
 
+        Serilog.Log.Information("[trace] lod.afterSections pos={P0}", Ar.Position);
         if (Ar.Game == GAME_TheDivisionResurgence) Ar.Position += 4;
 
         Sections = Ar.ReadArray(() => new FStaticMeshSection(Ar));
 
         if (Ar.Game >= GAME_UE5_6)
+        Serilog.Log.Information("[trace] lod.afterMaxDev pos={P0}", Ar.Position);
         {
             SourceMeshBounds = new FBoxSphereBounds(Ar);
         }
@@ -75,8 +78,10 @@ public class FStaticMeshLODResources
             Ar.Position += 8;
         }
 
+        Serilog.Log.Information("[trace] lod.beforeCookedOut pos={P0}", Ar.Position);
         if (!Ar.Versions["StaticMesh.UseNewCookedFormat"])
         {
+        Serilog.Log.Information("[trace] lod.afterInlinedFlag pos={P0}", Ar.Position);
             if (!stripDataFlags.IsAudioVisualDataStripped() && !stripDataFlags.IsClassDataStripped((byte)EClassDataStripFlag.CDSF_MinLodData))
             {
                 SerializeBuffersLegacy(Ar, stripDataFlags);
@@ -98,9 +103,11 @@ public class FStaticMeshLODResources
         {
             if (Ar.Game is >= GAME_UE5_5 or GAME_MetalGearSolidDelta or GAME_SilverPalace) Ar.Position += 4; // bHasRayTracingGeometry
 
+        Serilog.Log.Information("[trace] lod.afterRTGeom pos={P0}", Ar.Position);
             if (bInlined)
             {
                 SerializeBuffers(Ar);
+        Serilog.Log.Information("[trace] lod.afterSerializeBuffers pos={P0}", Ar.Position);
                 switch (Ar.Game)
                 {
                     case GAME_RogueCompany:
@@ -157,6 +164,7 @@ public class FStaticMeshLODResources
                 }
 
                 var rawDataHeaderSize = Ar.Game is >= GAME_UE5_6 or GAME_SilverPalace ? 6 * sizeof(uint) : 0; // RawDataHeader = 6x uint32
+        Serilog.Log.Information("[trace] lod.afterTrailing pos={P0}", Ar.Position);
                 Ar.Position += rawDataHeaderSize + Ar.Game switch
                 {
                     GAME_TheFinals or GAME_TheFinalsTencent or GAME_ArcRaiders => 12,
