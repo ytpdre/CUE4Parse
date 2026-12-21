@@ -82,7 +82,7 @@ internal static class Program
 
             try
             {
-                var exports = provider.LoadPackage(pkgKey).GetExports();
+                var exports = provider.LoadPackage(pkgKey).GetExports().ToList();
                 var meshes = exports.OfType<UStaticMesh>().ToList();
                 Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count);
                 foreach (var mesh in meshes)
