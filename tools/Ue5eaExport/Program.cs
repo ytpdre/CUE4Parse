@@ -12,6 +12,15 @@ using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Options;
 
+internal sealed class StdoutSink : Serilog.Core.ILogEventSink
+{
+    public void Emit(Serilog.Events.LogEvent logEvent)
+    {
+        Console.WriteLine("[log] " + logEvent.Level + " " + logEvent.RenderMessage());
+        if (logEvent.Exception != null) Console.WriteLine("      " + logEvent.Exception.Message);
+    }
+}
+
 internal static class Program
 {
     private static readonly string[] Targets = { "HARUNA", "MOMO", "YUI" };
@@ -26,7 +35,7 @@ internal static class Program
 
         Serilog.Log.Logger = new Serilog.LoggerConfiguration()
             .MinimumLevel.Debug()
-            .WriteTo.Console()
+            .WriteTo.Sink(new StdoutSink())
             .CreateLogger();
         CUE4ParseLog.UseLogger(Serilog.Log.Logger);
 
