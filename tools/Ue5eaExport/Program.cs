@@ -23,7 +23,7 @@ internal sealed class StdoutSink : Serilog.Core.ILogEventSink
 
 internal static class Program
 {
-    private static readonly string[] Targets = { "HARUNA", "MOMO", "YUI" };
+    private static string[] Targets = { "HARUNA", "MOMO", "YUI" };
 
     private static async Task<int> Main(string[] args)
     {
@@ -42,12 +42,18 @@ internal static class Program
         var pakDir = Path.GetFullPath(args[0]);
         var usmapPath = Path.GetFullPath(args[1]);
         var outDir = Path.GetFullPath(args[2]);
+        if (args.Length > 4 && !string.IsNullOrWhiteSpace(args[4]))
+            Targets = args[4].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Directory.CreateDirectory(outDir);
 
         Console.WriteLine("[cfg] pakDir=" + pakDir);
 
+        var game = EGame.GAME_UE5_EA_Legacy;
+        if (args.Length > 3 && !string.IsNullOrWhiteSpace(args[3]) && Enum.TryParse<EGame>(args[3], true, out var requestedGame))
+            game = requestedGame;
+        Console.WriteLine($"[game] {game}");
         var provider = new DefaultFileProvider(pakDir, SearchOption.TopDirectoryOnly, true,
-            new VersionContainer(EGame.GAME_UE5_EA_Legacy));
+            new VersionContainer(game));
 
         if (File.Exists(usmapPath))
         {
