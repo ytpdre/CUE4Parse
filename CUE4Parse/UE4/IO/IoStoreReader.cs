@@ -635,10 +635,12 @@ public partial class IoStoreReader : AbstractAesVfsReader
             using var Ar = new FByteArchive("ContainerHeader", Read(headerChunkId), Versions);
             return new FIoContainerHeader(Ar);
         }
-        catch (Exception)
+        catch (Exception e)
         {
-            if (Game >= GAME_UE5_0)
-                throw;
+            // UE5 EA / pre-5.1 containers may not carry a ContainerHeader chunk at all.
+            // Keep the rest of the reader usable by falling back to a null header instead of
+            // aborting every package load with KeyNotFoundException.
+            Log.Warning("Failed to read container header from {0}: {1}", Name, e.Message);
             return null;
         }
     }
