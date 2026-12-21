@@ -173,9 +173,10 @@ internal static class Program
                         try
                         {
                             var pd = tex.PlatformData;
-                            Console.WriteLine("[tex] " + tex.Name + " fmt=" + (pd != null && pd.Mips.Length > 0 ? pd.Mips[0].PixelFormat.ToString() : "?")
+                            Console.WriteLine("[tex] " + tex.Name + " fmt=" + (pd != null ? pd.PixelFormat.ToString() : "?")
                                 + " mips=" + (pd?.Mips.Length ?? 0)
-                                + " size=" + (pd != null && pd.Mips.Length > 0 ? pd.Mips[0].SizeX + "x" + pd.Mips[0].SizeY : "?"));
+                                + " size=" + (pd != null && pd.Mips.Length > 0 ? pd.Mips[0].SizeX + "x" + pd.Mips[0].SizeY : "?")
+                                + " cls=" + tex.ExportType);
                         }
                         catch (Exception te) { Console.WriteLine("[tex-diag] " + tex.Name + " " + te.GetType().Name + ": " + te.Message); }
                         session.Add(tex);
