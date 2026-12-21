@@ -56,9 +56,7 @@ public class FStaticMeshLODResources
 
         if (Ar.Game == GAME_TheDivisionResurgence) Ar.Position += 4;
 
-        Serilog.Log.Information("[t2] lod.start pos={P}", Ar.Position);
         Sections = Ar.ReadArray(() => new FStaticMeshSection(Ar));
-        Serilog.Log.Information("[t2] lod.afterSections n={N} pos={P}", Sections.Length, Ar.Position);
 
         if (Ar.Game >= GAME_UE5_6)
         {
@@ -67,7 +65,6 @@ public class FStaticMeshLODResources
         if (Ar.Game >= GAME_UE4_0)
         {
             MaxDeviation = Ar.Read<float>();
-            Serilog.Log.Information("[t2] lod.afterMaxDev pos={P}", Ar.Position);
         }
 
         if (Ar.Game is GAME_ThePathless or GAME_ARKSurvivalAscended or GAME_MonsterHunterOutlanders) Ar.Position += 4;
