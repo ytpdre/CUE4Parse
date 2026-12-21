@@ -201,6 +201,12 @@ public class UStaticMesh : UObject
                 _ => new FStaticMeshRenderData(Ar)
             };
         }
+        if (Ar.Game is GAME_UE5_EA_Legacy or GAME_UE5_EA)
+        {
+            Serilog.Log.Information("[trace] sm.eaSkipTail pos={P} validPos={V}", Ar.Position, validPos);
+            Ar.Position = validPos;
+            return;
+        }
 
         if (Ar.Game == GAME_WutheringWaves && GetOrDefault<bool>("bUseKuroLODDistance") && Ar.ReadBoolean())
         {
