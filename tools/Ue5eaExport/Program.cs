@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using CUE4Parse;
 using CUE4Parse.FileProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -22,6 +23,12 @@ internal static class Program
             Console.Error.WriteLine("usage: Ue5eaExport <pakDir> <usmapPath> <outDir>");
             return 2;
         }
+
+        Serilog.Log.Logger = new Serilog.LoggerConfiguration()
+            .MinimumLevel.Debug()
+            .WriteTo.Console()
+            .CreateLogger();
+        CUE4ParseLog.UseLogger(Serilog.Log.Logger);
 
         var pakDir = Path.GetFullPath(args[0]);
         var usmapPath = Path.GetFullPath(args[1]);
@@ -43,7 +50,16 @@ internal static class Program
             Console.WriteLine("[usmap] NOT FOUND, using internal mappings");
         }
 
-        provider.Initialize();
+        try
+        {
+            provider.Initialize();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[init-error] " + ex.GetType().Name + ": " + ex.Message);
+            Console.WriteLine(ex.StackTrace);
+        }
+
         var keys = provider.Files.Keys.ToList();
         Console.WriteLine("[files] total=" + keys.Count);
 
