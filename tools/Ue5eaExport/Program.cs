@@ -127,7 +127,7 @@ internal static class Program
                     {
                         if (!provider.Files.ContainsKey(vk)) continue;
                         var ar = provider.CreateReader(vk);
-                        var len = (int) ar.Length();
+                        var len = (int) ar.Length;
                         var data = ar.ReadBytes(len);
                         File.WriteAllBytes(Path.Combine(rawDir, baseName + "." + ext), data);
                         Console.WriteLine("[raw] " + baseName + "." + ext + " " + data.Length);
