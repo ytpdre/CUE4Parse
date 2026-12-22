@@ -291,22 +291,26 @@ internal static class Program
 
 internal static class BindDump
 {
+    private static readonly List<string> Lines = new List<string>();
+
     public static void Mesh(UStaticMesh mesh, string target, List<string> sink)
     {
         var lines = new List<string>();
-        var slots = -1;
+        int slots = -1;
         try { slots = mesh.Materials?.Length ?? -1; } catch { }
         lines.Add("[bind] target=" + target + " mesh=" + mesh.Name + " slotcount=" + slots);
         try
         {
-            foreach (var p in mesh.Properties)
+            System.Collections.IEnumerable props = mesh.Properties;
+            if (props != null)
             {
-                string pt = "?";
-                object gv = null;
-                try { pt = p.Tag?.PropertyType.ToString() ?? "?"; gv = p.Tag?.GenericValue; } catch { }
-                var desc = Describe(gv);
-                if (desc.Length > 2000) desc = desc.Substring(0, 2000) + "...trunc";
-                lines.Add("[bind]   prop " + p.Name + "(" + pt + ") = " + desc);
+                int n = 0;
+                foreach (object p in props)
+                {
+                    n++;
+                    if (n > 400) { lines.Add("[bind]   ...more"); break; }
+                    lines.Add("[bind]   " + Prop(p));
+                }
             }
         }
         catch (Exception e) { lines.Add("[bind-err] mesh " + e.GetType().Name + ": " + e.Message); }
@@ -316,86 +320,192 @@ internal static class BindDump
     public static void Material(object ex, string assetKey)
     {
         var lines = new List<string>();
-        string name = "?", et = "?";
-        try { name = ex.GetType().GetProperty("Name")?.GetValue(ex)?.ToString() ?? "?"; } catch { }
-        try { et = ex.GetType().GetProperty("ExportType")?.GetValue(ex)?.ToString() ?? "?"; } catch { }
-        lines.Add("[mat] asset=" + assetKey + " name=" + name + " type=" + et);
+        lines.Add("[mat] asset=" + assetKey + " " + Short(DescribeObj(ex, 0), 400));
         try
         {
-            var props = ex.GetType().GetProperty("Properties")?.GetValue(ex) as System.Collections.IEnumerable;
-            if (props != null)
+            object raw = GetMember(ex, "Properties");
+            if (raw is System.Collections.IEnumerable props)
             {
-                foreach (var p in props)
+                int n = 0;
+                foreach (object p in props)
                 {
-                    string pn = "?", pt = "?";
-                    object gv = null;
-                    try
-                    {
-                        pn = p.GetType().GetProperty("Name")?.GetValue(p)?.ToString() ?? "?";
-                        var tag = p.GetType().GetProperty("Tag")?.GetValue(p);
-                        pt = tag?.GetType().GetProperty("PropertyType")?.GetValue(tag)?.ToString() ?? "?";
-                        gv = tag?.GetType().GetProperty("GenericValue")?.GetValue(tag);
-                    }
-                    catch { }
-                    var desc = Describe(gv);
-                    if (desc.Length > 2000) desc = desc.Substring(0, 2000) + "...trunc";
-                    lines.Add("[mat]   " + pn + "(" + pt + ") = " + desc);
+                    n++;
+                    if (n > 400) { lines.Add("[mat]   ...more"); break; }
+                    lines.Add("[mat]   " + Prop(p));
                 }
             }
         }
         catch (Exception e) { lines.Add("[mat-err] " + e.GetType().Name + ": " + e.Message); }
-        Emit(lines, null);
+        Emit(lines, sink);
     }
 
     public static void Texture(object ex, string assetKey)
     {
         var lines = new List<string>();
-        string name = "?";
-        try { name = ex.GetType().GetProperty("Name")?.GetValue(ex)?.ToString() ?? "?"; } catch { }
-        lines.Add("[texdump] asset=" + assetKey + " name=" + name);
+        lines.Add("[texdump] asset=" + assetKey + " " + Short(DescribeObj(ex, 0), 400));
         try
         {
-            var props = ex.GetType().GetProperty("Properties")?.GetValue(ex) as System.Collections.IEnumerable;
-            if (props != null)
+            object pd = GetMember(ex, "PlatformData");
+            if (pd != null) lines.Add("[texdump]   PlatformData = " + Short(DescribeObj(pd, 0), 1500));
+            object raw = GetMember(ex, "Properties");
+            if (raw is System.Collections.IEnumerable props)
             {
-                foreach (var p in props)
+                int n = 0;
+                foreach (object p in props)
                 {
-                    string pn = "?";
-                    object gv = null;
-                    try
-                    {
-                        pn = p.GetType().GetProperty("Name")?.GetValue(p)?.ToString() ?? "?";
-                        var tag = p.GetType().GetProperty("Tag")?.GetValue(p);
-                        gv = tag?.GetType().GetProperty("GenericValue")?.GetValue(tag);
-                    }
-                    catch { }
-                    var keep = pn.IndexOf("SRGB", StringComparison.OrdinalIgnoreCase) >= 0
-                               || pn.IndexOf("Compression", StringComparison.OrdinalIgnoreCase) >= 0
-                               || pn.IndexOf("NeverStream", StringComparison.OrdinalIgnoreCase) >= 0
-                               || pn.IndexOf("LODGroup", StringComparison.OrdinalIgnoreCase) >= 0
-                               || pn.IndexOf("Address", StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (!keep) continue;
-                    lines.Add("[texdump]   " + pn + " = " + Describe(gv));
+                    n++;
+                    if (n > 200) break;
+                    lines.Add("[texdump]   " + Prop(p));
                 }
-            }
-            var pd = ex.GetType().GetProperty("PlatformData")?.GetValue(ex);
-            if (pd != null)
-            {
-                var pf = pd.GetType().GetProperty("PixelFormat")?.GetValue(pd)?.ToString();
-                var mips = pd.GetType().GetProperty("Mips")?.GetValue(pd) as System.Collections.IEnumerable;
-                var first = mips?.Cast<object>().FirstOrDefault();
-                string size = "?";
-                if (first != null)
-                {
-                    var sx = first.GetType().GetProperty("SizeX")?.GetValue(first);
-                    var sy = first.GetType().GetProperty("SizeY")?.GetValue(first);
-                    size = sx + "x" + sy;
-                }
-                lines.Add("[texdump]   platform fmt=" + pf + " size=" + size);
             }
         }
         catch (Exception e) { lines.Add("[texdump-err] " + e.GetType().Name + ": " + e.Message); }
-        Emit(lines, null);
+        Emit(lines, sink);
+    }
+
+    private static string Prop(object p)
+    {
+        string name = NameOf(p);
+        object tag = Unwrap(p);
+        object gv = GetMember(tag, "GenericValue");
+        string desc = Short(DescribeObj(gv, 0), 3000);
+        string raw = Short(DescribeObj(tag, 0), 500);
+        return "prop " + name + " = " + desc + "   <raw " + raw + ">";
+    }
+
+    private static string NameOf(object p)
+    {
+        if (p == null) return "?";
+        Type t = p.GetType();
+        if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+            return Convert.ToString(GetMember(p, "Key")) ?? "?";
+        string n = Convert.ToString(GetMember(p, "Name"));
+        if (!string.IsNullOrEmpty(n)) return n;
+        n = Convert.ToString(GetMember(p, "PropertyName"));
+        if (!string.IsNullOrEmpty(n)) return n;
+        return "?";
+    }
+
+    private static object Unwrap(object p)
+    {
+        if (p == null) return null;
+        Type t = p.GetType();
+        if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+            return Unwrap(GetMember(p, "Value"));
+        object tag = GetMember(p, "Tag");
+        return tag ?? p;
+    }
+
+    private static object GetMember(object o, string name)
+    {
+        if (o == null) return null;
+        try
+        {
+            Type t = o.GetType();
+            object v = GetMemberOn(t, o, name);
+            if (v != null) return v;
+            Type bt = t.BaseType;
+            int guard = 0;
+            while (bt != null && guard++ < 6)
+            {
+                v = GetMemberOn(bt, o, name);
+                if (v != null) return v;
+                bt = bt.BaseType;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static object GetMemberOn(Type t, object o, string name)
+    {
+        try
+        {
+            var pi = t.GetProperty(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            if (pi != null && pi.GetIndexParameters().Length == 0) return pi.GetValue(o);
+            var fi = t.GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            if (fi != null) return fi.GetValue(o);
+        }
+        catch { }
+        return null;
+    }
+
+    private static string DescribeObj(object v, int depth)
+    {
+        if (v == null) return "null";
+        if (depth > 3) return "<" + v.GetType().Name + ">";
+        Type t = v.GetType();
+        if (v is string s) return s;
+        if (t.IsPrimitive || v is decimal || v is bool) return v.ToString();
+        if (t.IsEnum) return v.ToString();
+        object ro = GetMember(v, "ResolvedObject");
+        if (ro != null) return ResName(ro);
+        if (v is System.Collections.IEnumerable en)
+        {
+            var parts = new List<string>();
+            foreach (object e in en)
+            {
+                if (parts.Count >= 24) { parts.Add("..."); break; }
+                parts.Add(DescribeObj(e, depth + 1));
+            }
+            return "[" + string.Join(", ", parts) + "]";
+        }
+        string[] prio = new string[] { "AssetPathName", "SubPathString", "ObjectName", "OwnerName", "Name" };
+        foreach (string nm in prio)
+        {
+            object mv = GetMember(v, nm);
+            if (mv is string ms && ms.Length > 0 && ms.Length < 200) return t.Name + "{" + nm + "=" + ms + "}";
+            if (mv != null && !(mv is string) && nm == "Name") { }
+        }
+        var sb = new List<string>();
+        foreach (var pi in t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (sb.Count >= 12) { sb.Add("..."); break; }
+            if (pi.GetIndexParameters().Length > 0) continue;
+            object pv = null;
+            try { pv = pi.GetValue(v); } catch { continue; }
+            if (pv == null) continue;
+            if (pv is string ps && ps.Length > 200) ps = ps.Substring(0, 200);
+            sb.Add(pi.Name + "=" + DescribeObj(pv, depth + 1));
+        }
+        if (sb.Count == 0)
+        {
+            foreach (var fi in t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (sb.Count >= 12) { sb.Add("..."); break; }
+                object fv = null;
+                try { fv = fi.GetValue(v); } catch { continue; }
+                if (fv == null) continue;
+                sb.Add(fi.Name + "=" + DescribeObj(fv, depth + 1));
+            }
+        }
+        return t.Name + "{" + string.Join(",", sb) + "}";
+    }
+
+    private static string ResName(object ro)
+    {
+        try
+        {
+            string objName = Convert.ToString(GetMember(ro, "ObjectName"));
+            if (string.IsNullOrEmpty(objName)) objName = Convert.ToString(GetMember(ro, "Name"));
+            object pkgObj = GetMember(ro, "Package");
+            if (pkgObj == null) pkgObj = GetMember(ro, "Owner");
+            string pkg = null;
+            if (pkgObj != null)
+            {
+                pkg = Convert.ToString(GetMember(pkgObj, "Name"));
+                if (string.IsNullOrEmpty(pkg)) pkg = Convert.ToString(GetMember(pkgObj, "ObjectName"));
+                if (pkg == null) pkg = pkgObj.ToString();
+            }
+            return (objName ?? "?") + " | " + (pkg ?? "?");
+        }
+        catch (Exception e) { return "<res-" + e.GetType().Name + ">"; }
+    }
+
+    private static string Short(string s, int max)
+    {
+        if (s == null) return "null";
+        return s.Length <= max ? s : s.Substring(0, max) + "...trunc";
     }
 
     private static void Emit(List<string> lines, List<string> sink)
@@ -403,89 +513,16 @@ internal static class BindDump
         lock (Lines)
         {
             Lines.AddRange(lines);
+            foreach (var l in lines) Console.WriteLine(l);
+            if (sink != null) sink.AddRange(lines);
         }
-        foreach (var l in lines) Console.WriteLine(l);
-        if (sink != null) sink.AddRange(lines);
     }
-
-    private static readonly List<string> Lines = new List<string>();
 
     public static void Flush(string path)
     {
-        try
-        {
-            lock (Lines) { File.WriteAllLines(path, Lines); }
-            Console.WriteLine("[bind-dump] wrote " + path + " lines=" + Lines.Count);
-        }
-        catch (Exception e) { Console.WriteLine("[bind-dump-err] " + e.GetType().Name + ": " + e.Message); }
-    }
-
-    public static string Describe(object v) => Describe(v, 0);
-
-    private static string Describe(object v, int depth)
-    {
-        if (v == null) return "null";
-        if (depth > 4) return v.GetType().Name;
-        if (v is string s) return s;
-        var t = v.GetType();
-        if (t.IsPrimitive || v is decimal || v is bool) return v.ToString();
-
-        var roProp = t.GetProperty("ResolvedObject");
-        if (roProp != null)
-        {
-            object ro = null;
-            try { ro = roProp.GetValue(v); } catch { }
-            if (ro == null)
-            {
-                var idx = t.GetProperty("Index");
-                return "pkgindex=" + (idx?.GetValue(v) ?? "?");
-            }
-            return ResolvedName(ro);
-        }
-
-        if (v is System.Collections.IEnumerable en)
-        {
-            var parts = new List<string>();
-            foreach (var e in en)
-            {
-                if (parts.Count >= 32) { parts.Add("..."); break; }
-                parts.Add(Describe(e, depth + 1));
-            }
-            return "[" + string.Join(", ", parts) + "]";
-        }
-
-        var fields = t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-        if (fields.Length > 0)
-        {
-            var parts = new List<string>();
-            foreach (var f in fields.Take(8))
-            {
-                object fv = null;
-                try { fv = f.GetValue(v); } catch { }
-                parts.Add(f.Name + "=" + Describe(fv, depth + 1));
-            }
-            return t.Name + "{" + string.Join(",", parts) + "}";
-        }
-        return v.ToString() ?? "?";
-    }
-
-    private static string ResolvedName(object ro)
-    {
-        try
-        {
-            var t = ro.GetType();
-            var objName = t.GetProperty("ObjectName")?.GetValue(ro)?.ToString();
-            var outer = t.GetProperty("Outer")?.GetValue(ro);
-            string pkg = null;
-            if (outer != null)
-            {
-                var ot = outer.GetType();
-                pkg = ot.GetProperty("Name")?.GetValue(outer)?.ToString()
-                      ?? ot.GetProperty("OriginalPath")?.GetValue(outer)?.ToString()
-                      ?? outer.ToString();
-            }
-            return (objName ?? "?") + " | " + (pkg ?? "?");
-        }
-        catch (Exception e) { return "<res-" + e.GetType().Name + ">"; }
+        List<string> copy;
+        lock (Lines) { copy = new List<string>(Lines); }
+        File.WriteAllLines(path, copy);
+        Console.WriteLine("[bind-dump] wrote " + path + " lines=" + copy.Count);
     }
 }
