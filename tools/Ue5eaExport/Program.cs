@@ -111,6 +111,40 @@ internal static class Program
         var keys = provider.Files.Keys.ToList();
         Console.WriteLine("[files] total=" + keys.Count);
 
+        var bindSink = new List<string>();
+        try
+        {
+            Console.WriteLine("[matdump] begin");
+            var assetKeys = keys.Where(k => k.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
+                                         && k.IndexOf("/Engine/", StringComparison.OrdinalIgnoreCase) < 0
+                                         && k.IndexOf("StarterContent", StringComparison.OrdinalIgnoreCase) < 0).ToList();
+            Console.WriteLine("[matdump] candidate uasset=" + assetKeys.Count);
+            var matCount = 0;
+            foreach (var ak in assetKeys)
+            {
+                try
+                {
+                    var exps = provider.LoadPackage(ak).GetExports().ToList();
+                    foreach (var ex in exps)
+                    {
+                        var et = ex.ExportType ?? "";
+                        if (et.IndexOf("Material", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            matCount++;
+                            BindDump.Material(ex, ak);
+                        }
+                        else if (et.IndexOf("Texture2D", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            BindDump.Texture(ex, ak);
+                        }
+                    }
+                }
+                catch (Exception me) { Console.WriteLine("[matdump-err] " + ak + " " + me.GetType().Name + ": " + me.Message); }
+            }
+            Console.WriteLine("[matdump] materials=" + matCount);
+        }
+        catch (Exception ex) { Console.WriteLine("[matdump-fail] " + ex.GetType().Name + ": " + ex.Message); }
+
         try
         {
             var rawDir = Path.Combine(Path.GetDirectoryName(outDir) ?? outDir, "raw");
@@ -194,6 +228,7 @@ internal static class Program
                     {
                         Console.WriteLine("[mesh] " + mesh.Name + " mats=" + (mesh.Materials?.Length ?? 0)
                             + " props=" + mesh.Properties.Count);
+                        BindDump.Mesh(mesh, t, null);
                         session.Add(mesh);
                         queued++;
                     }
@@ -248,7 +283,209 @@ internal static class Program
         Console.WriteLine("[out] glb=" + glbs.Count + " png=" + pngs.Count);
         foreach (var g in glbs) Console.WriteLine("  glb: " + g + " (" + new FileInfo(g).Length + " bytes)");
         File.WriteAllLines(Path.Combine(outDir, "manifest.txt"), glbs.Select(g => g + "\t" + new FileInfo(g).Length));
+        BindDump.Flush(Path.Combine(outDir, "bindings_dump.txt"));
 
         return (glbs.Count + pngs.Count) > 0 ? 0 : 5;
+    }
+}
+
+internal static class BindDump
+{
+    public static void Mesh(UStaticMesh mesh, string target, List<string> sink)
+    {
+        var lines = new List<string>();
+        var slots = -1;
+        try { slots = mesh.Materials?.Length ?? -1; } catch { }
+        lines.Add("[bind] target=" + target + " mesh=" + mesh.Name + " slotcount=" + slots);
+        try
+        {
+            foreach (var p in mesh.Properties)
+            {
+                string pt = "?";
+                object gv = null;
+                try { pt = p.Tag?.PropertyType.ToString() ?? "?"; gv = p.Tag?.GenericValue; } catch { }
+                var desc = Describe(gv);
+                if (desc.Length > 2000) desc = desc.Substring(0, 2000) + "...trunc";
+                lines.Add("[bind]   prop " + p.Name + "(" + pt + ") = " + desc);
+            }
+        }
+        catch (Exception e) { lines.Add("[bind-err] mesh " + e.GetType().Name + ": " + e.Message); }
+        Emit(lines, sink);
+    }
+
+    public static void Material(object ex, string assetKey)
+    {
+        var lines = new List<string>();
+        string name = "?", et = "?";
+        try { name = ex.GetType().GetProperty("Name")?.GetValue(ex)?.ToString() ?? "?"; } catch { }
+        try { et = ex.GetType().GetProperty("ExportType")?.GetValue(ex)?.ToString() ?? "?"; } catch { }
+        lines.Add("[mat] asset=" + assetKey + " name=" + name + " type=" + et);
+        try
+        {
+            var props = ex.GetType().GetProperty("Properties")?.GetValue(ex) as System.Collections.IEnumerable;
+            if (props != null)
+            {
+                foreach (var p in props)
+                {
+                    string pn = "?", pt = "?";
+                    object gv = null;
+                    try
+                    {
+                        pn = p.GetType().GetProperty("Name")?.GetValue(p)?.ToString() ?? "?";
+                        var tag = p.GetType().GetProperty("Tag")?.GetValue(p);
+                        pt = tag?.GetType().GetProperty("PropertyType")?.GetValue(tag)?.ToString() ?? "?";
+                        gv = tag?.GetType().GetProperty("GenericValue")?.GetValue(tag);
+                    }
+                    catch { }
+                    var desc = Describe(gv);
+                    if (desc.Length > 2000) desc = desc.Substring(0, 2000) + "...trunc";
+                    lines.Add("[mat]   " + pn + "(" + pt + ") = " + desc);
+                }
+            }
+        }
+        catch (Exception e) { lines.Add("[mat-err] " + e.GetType().Name + ": " + e.Message); }
+        Emit(lines, null);
+    }
+
+    public static void Texture(object ex, string assetKey)
+    {
+        var lines = new List<string>();
+        string name = "?";
+        try { name = ex.GetType().GetProperty("Name")?.GetValue(ex)?.ToString() ?? "?"; } catch { }
+        lines.Add("[texdump] asset=" + assetKey + " name=" + name);
+        try
+        {
+            var props = ex.GetType().GetProperty("Properties")?.GetValue(ex) as System.Collections.IEnumerable;
+            if (props != null)
+            {
+                foreach (var p in props)
+                {
+                    string pn = "?";
+                    object gv = null;
+                    try
+                    {
+                        pn = p.GetType().GetProperty("Name")?.GetValue(p)?.ToString() ?? "?";
+                        var tag = p.GetType().GetProperty("Tag")?.GetValue(p);
+                        gv = tag?.GetType().GetProperty("GenericValue")?.GetValue(tag);
+                    }
+                    catch { }
+                    var keep = pn.IndexOf("SRGB", StringComparison.OrdinalIgnoreCase) >= 0
+                               || pn.IndexOf("Compression", StringComparison.OrdinalIgnoreCase) >= 0
+                               || pn.IndexOf("NeverStream", StringComparison.OrdinalIgnoreCase) >= 0
+                               || pn.IndexOf("LODGroup", StringComparison.OrdinalIgnoreCase) >= 0
+                               || pn.IndexOf("Address", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!keep) continue;
+                    lines.Add("[texdump]   " + pn + " = " + Describe(gv));
+                }
+            }
+            var pd = ex.GetType().GetProperty("PlatformData")?.GetValue(ex);
+            if (pd != null)
+            {
+                var pf = pd.GetType().GetProperty("PixelFormat")?.GetValue(pd)?.ToString();
+                var mips = pd.GetType().GetProperty("Mips")?.GetValue(pd) as System.Collections.IEnumerable;
+                var first = mips?.Cast<object>().FirstOrDefault();
+                string size = "?";
+                if (first != null)
+                {
+                    var sx = first.GetType().GetProperty("SizeX")?.GetValue(first);
+                    var sy = first.GetType().GetProperty("SizeY")?.GetValue(first);
+                    size = sx + "x" + sy;
+                }
+                lines.Add("[texdump]   platform fmt=" + pf + " size=" + size);
+            }
+        }
+        catch (Exception e) { lines.Add("[texdump-err] " + e.GetType().Name + ": " + e.Message); }
+        Emit(lines, null);
+    }
+
+    private static void Emit(List<string> lines, List<string> sink)
+    {
+        lock (Lines)
+        {
+            Lines.AddRange(lines);
+        }
+        foreach (var l in lines) Console.WriteLine(l);
+        if (sink != null) sink.AddRange(lines);
+    }
+
+    private static readonly List<string> Lines = new List<string>();
+
+    public static void Flush(string path)
+    {
+        try
+        {
+            lock (Lines) { File.WriteAllLines(path, Lines); }
+            Console.WriteLine("[bind-dump] wrote " + path + " lines=" + Lines.Count);
+        }
+        catch (Exception e) { Console.WriteLine("[bind-dump-err] " + e.GetType().Name + ": " + e.Message); }
+    }
+
+    public static string Describe(object v) => Describe(v, 0);
+
+    private static string Describe(object v, int depth)
+    {
+        if (v == null) return "null";
+        if (depth > 4) return v.GetType().Name;
+        if (v is string s) return s;
+        var t = v.GetType();
+        if (t.IsPrimitive || v is decimal || v is bool) return v.ToString();
+
+        var roProp = t.GetProperty("ResolvedObject");
+        if (roProp != null)
+        {
+            object ro = null;
+            try { ro = roProp.GetValue(v); } catch { }
+            if (ro == null)
+            {
+                var idx = t.GetProperty("Index");
+                return "pkgindex=" + (idx?.GetValue(v) ?? "?");
+            }
+            return ResolvedName(ro);
+        }
+
+        if (v is System.Collections.IEnumerable en)
+        {
+            var parts = new List<string>();
+            foreach (var e in en)
+            {
+                if (parts.Count >= 32) { parts.Add("..."); break; }
+                parts.Add(Describe(e, depth + 1));
+            }
+            return "[" + string.Join(", ", parts) + "]";
+        }
+
+        var fields = t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+        if (fields.Length > 0)
+        {
+            var parts = new List<string>();
+            foreach (var f in fields.Take(8))
+            {
+                object fv = null;
+                try { fv = f.GetValue(v); } catch { }
+                parts.Add(f.Name + "=" + Describe(fv, depth + 1));
+            }
+            return t.Name + "{" + string.Join(",", parts) + "}";
+        }
+        return v.ToString() ?? "?";
+    }
+
+    private static string ResolvedName(object ro)
+    {
+        try
+        {
+            var t = ro.GetType();
+            var objName = t.GetProperty("ObjectName")?.GetValue(ro)?.ToString();
+            var outer = t.GetProperty("Outer")?.GetValue(ro);
+            string pkg = null;
+            if (outer != null)
+            {
+                var ot = outer.GetType();
+                pkg = ot.GetProperty("Name")?.GetValue(outer)?.ToString()
+                      ?? ot.GetProperty("OriginalPath")?.GetValue(outer)?.ToString()
+                      ?? outer.ToString();
+            }
+            return (objName ?? "?") + " | " + (pkg ?? "?");
+        }
+        catch (Exception e) { return "<res-" + e.GetType().Name + ">"; }
     }
 }
