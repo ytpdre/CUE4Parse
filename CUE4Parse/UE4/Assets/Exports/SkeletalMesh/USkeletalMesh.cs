@@ -18,6 +18,20 @@ namespace CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 
 public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
 {
+    private static string DumpRefSkel(object o)
+    {
+        if (o == null) return "refskel=null";
+        var sb = new System.Text.StringBuilder();
+        foreach (var f in o.GetType().GetFields())
+        {
+            object v = null;
+            try { v = f.GetValue(o); } catch { }
+            if (v is System.Array a) sb.Append(f.Name + "[" + a.Length + "] ");
+            else sb.Append(f.Name + "=" + (v == null ? "null" : v.ToString()) + " ");
+        }
+        return sb.ToString();
+    }
+
     public FBoxSphereBounds ImportedBounds { get; private set; }
     public byte NumVertexColorChannels { get; private set; }
     public bool bEnablePerPolyCollision { get; private set; }
@@ -25,8 +39,10 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
 
     public override void Deserialize(FAssetArchive Ar, long validPos)
     {
+        Console.WriteLine($"[skm] start {Name} game={Ar.Game} pos={Ar.Position} valid={validPos}");
         if (Ar.Game == GAME_WorldofJadeDynasty) Ar.Position += 8;
         base.Deserialize(Ar, validPos);
+        Console.WriteLine($"[skm] after-base {Name} pos={Ar.Position} props={Properties?.Count}");
 
         LODInfo = GetOrDefault<FSkeletalMeshLODGroupSettings[]?>(nameof(LODInfo)) ?? GetOrDefault<FSkeletalMeshLODGroupSettings[]>("SourceModels");
         bHasVertexColors = GetOrDefault<bool>(nameof(bHasVertexColors));
@@ -39,6 +55,7 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
         AssetUserData = GetOrDefault<FPackageIndex?[]?>(nameof(AssetUserData));
 
         var stripDataFlags = new FStripDataFlags(Ar);
+        Console.WriteLine($"[skm] stripflags pos={Ar.Position} edStripped={stripDataFlags.IsEditorDataStripped()}");
 
         if (Ar.Game == GAME_Dishonored && Ar.Ver >= EUnrealEngineObjectUE3Version.ADDED_SCALES2)
         {
@@ -49,6 +66,7 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
 
         ImportedBounds = new FBoxSphereBounds(Ar);
         Bounds = ImportedBounds;
+        Console.WriteLine($"[skm] bounds pos={Ar.Position} b={ImportedBounds}");
 
         if (Ar.Ver < EUnrealEngineObjectUE3Version.DeprecatedPointer)
         {
@@ -85,6 +103,8 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
         if (Ar.Game is GAME_LordOfMysteries) CustomGameData = Ar.ReadArray(() => new FSkeletalMaterial(Ar));
 
         ReferenceSkeleton = new FReferenceSkeleton(Ar);
+        Console.WriteLine($"[skm] refskel pos={Ar.Position} " + DumpRefSkel(ReferenceSkeleton));
+        try { Console.WriteLine($"[skm] custver skm={FSkeletalMeshCustomVersion.Get(Ar)} fmain={FFortniteMainBranchObjectVersion.Get(Ar)} ue5={FUE5MainStreamObjectVersion.Get(Ar)}"); } catch (Exception e) { Console.WriteLine("[skm] custver throw " + e.GetType().Name); }
         if (Ar.Game < GAME_UE4_0)
         {
             Ar.Position += sizeof(int); // int - SkeletalDepth
@@ -109,6 +129,7 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
                     bIsEditorDataStripped = _stripflags.IsEditorDataStripped();
                 }
                 LODModels = Ar.ReadArray(() => new FStaticLODModel(Ar, bHasVertexColors));
+                Console.WriteLine($"[skm] lodmodels pos={Ar.Position} n={LODModels?.Length}");
 
                 if (FSkeletalMeshCustomVersion.Get(Ar) < FSkeletalMeshCustomVersion.Type.SplitModelAndRenderData)
                 {
