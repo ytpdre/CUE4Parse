@@ -336,7 +336,7 @@ internal static class BindDump
             }
         }
         catch (Exception e) { lines.Add("[mat-err] " + e.GetType().Name + ": " + e.Message); }
-        Emit(lines, sink);
+        Emit(lines, null);
     }
 
     public static void Texture(object ex, string assetKey)
@@ -360,7 +360,7 @@ internal static class BindDump
             }
         }
         catch (Exception e) { lines.Add("[texdump-err] " + e.GetType().Name + ": " + e.Message); }
-        Emit(lines, sink);
+        Emit(lines, null);
     }
 
     private static string Prop(object p)
