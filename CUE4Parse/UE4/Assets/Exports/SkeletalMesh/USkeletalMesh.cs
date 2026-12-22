@@ -31,7 +31,7 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
                 Ar.Position = p;
                 var b0 = Ar.Read<byte>();
                 var b1 = Ar.Read<byte>();
-                if (b0 != 0 || b1 != 0) continue;
+                if (b0 > 7 || b1 > 7) continue;
                 var vals = new double[7];
                 var bad = false;
                 for (var i = 0; i < 7; i++)
