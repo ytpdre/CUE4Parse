@@ -18,6 +18,8 @@ namespace CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 
 public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
 {
+    private static int _skmDumpCount;
+
     private static string DumpRefSkel(object o)
     {
         if (o == null) return "refskel=null";
@@ -40,6 +42,25 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
     public override void Deserialize(FAssetArchive Ar, long validPos)
     {
         Console.WriteLine($"[skm] start {Name} game={Ar.Game} pos={Ar.Position} valid={validPos}");
+        try
+        {
+            var p0 = Ar.Position;
+            var dl = (int) (validPos - p0);
+            if (dl > 0 && dl < 4000000 && _skmDumpCount < 2)
+            {
+                _skmDumpCount++;
+                var dir = Environment.GetEnvironmentVariable("SKMDUMP_DIR") ?? ".";
+                try { System.IO.Directory.CreateDirectory(dir); } catch { }
+                var safe = new System.Text.StringBuilder();
+                foreach (var ch in Name.ToString()) if (char.IsLetterOrDigit(ch)) safe.Append(ch);
+                var fn = System.IO.Path.Combine(dir, "skm_" + safe + ".bin");
+                var bytes = Ar.ReadBytes(dl);
+                System.IO.File.WriteAllBytes(fn, bytes);
+                Ar.Position = p0;
+                Console.WriteLine($"[skmdump] {fn} len={dl}");
+            }
+        }
+        catch (Exception e) { Console.WriteLine("[skmdump] fail " + e.GetType().Name + ":" + e.Message); }
         if (Ar.Game == GAME_WorldofJadeDynasty) Ar.Position += 8;
         base.Deserialize(Ar, validPos);
         Console.WriteLine($"[skm] after-base {Name} pos={Ar.Position} props={Properties?.Count}");
