@@ -20,6 +20,47 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
 {
     private static int _skmDumpCount;
 
+    private static long FindRawStart(FAssetArchive Ar, long begin, long validPos)
+    {
+        var save = Ar.Position;
+        var end = Math.Min(begin + 8192, validPos - 120);
+        for (var p = begin; p < end; p++)
+        {
+            try
+            {
+                Ar.Position = p;
+                var b0 = Ar.Read<byte>();
+                var b1 = Ar.Read<byte>();
+                if (b0 != 0 || b1 != 0) continue;
+                var vals = new double[7];
+                var bad = false;
+                for (var i = 0; i < 7; i++)
+                {
+                    vals[i] = Ar.Read<double>();
+                    if (double.IsNaN(vals[i]) || double.IsInfinity(vals[i])) { bad = true; break; }
+                }
+                if (bad) continue;
+                var ox = vals[0]; var oy = vals[1]; var oz = vals[2];
+                var ex = vals[3]; var ey = vals[4]; var ez = vals[5]; var rr = vals[6];
+                if (Math.Abs(ox) > 1e5 || Math.Abs(oy) > 1e5 || Math.Abs(oz) > 1e5) continue;
+                if (ex < 0.1 || ey < 0.1 || ez < 0.1) continue;
+                if (ex > 5e4 || ey > 5e4 || ez > 5e4) continue;
+                if (!(rr > 0.1 && rr < 5e4)) continue;
+                var el = Math.Sqrt(ex * ex + ey * ey + ez * ez);
+                if (Math.Abs(rr - el) / rr > 0.01) continue;
+                var cnt = Ar.Read<int>();
+                if (cnt < 0 || cnt > 64) continue;
+                Ar.Position = save;
+                Console.WriteLine($"[skm] rawstart candidate p={p} begin={begin} mats={cnt} radius={rr:F2}");
+                return p;
+            }
+            catch { }
+        }
+        Ar.Position = save;
+        Console.WriteLine($"[skm] rawstart NOT found in [{begin},{end})");
+        return -1;
+    }
+
     private static string DumpRefSkel(object o)
     {
         if (o == null) return "refskel=null";
@@ -62,10 +103,16 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
         }
         catch (Exception e) { Console.WriteLine("[skmdump] fail " + e.GetType().Name + ":" + e.Message); }
         if (Ar.Game == GAME_WorldofJadeDynasty) Ar.Position += 8;
+        var __begin = Ar.Position;
+        var __failed = false;
         try { base.Deserialize(Ar, validPos); }
-        catch (System.Exception be) { Console.WriteLine("[skm] base-throw " + be); }
+        catch (System.Exception be) { __failed = true; Console.WriteLine("[skm] base-throw " + be.GetType().Name + ": " + be.Message); }
+        if (__failed || LODModels == null)
+        {
+            var rs = FindRawStart(Ar, __begin, validPos);
+            if (rs > 0) { Ar.Position = rs; Console.WriteLine($"[skm] relocated to {rs}"); }
+        }
         Console.WriteLine($"[skm] after-base {Name} pos={Ar.Position} props={Properties?.Count}");
-        { var hp = Ar.Position; var hb = Ar.ReadBytes(48); Ar.Position = hp; Console.WriteLine("[skm] head48 " + System.BitConverter.ToString(hb)); }
 
         LODInfo = GetOrDefault<FSkeletalMeshLODGroupSettings[]?>(nameof(LODInfo)) ?? GetOrDefault<FSkeletalMeshLODGroupSettings[]>("SourceModels");
         bHasVertexColors = GetOrDefault<bool>(nameof(bHasVertexColors));
