@@ -137,8 +137,13 @@ namespace CUE4Parse_Conversion.Animations
             {
                 Trace.Assert(animSequence.RawAnimationData.Length == animSeq.Tracks.Capacity);
 
-                static void CopyArray<T>(out T[] dest, T[] src)
+                static void CopyArray<T>(out T[] dest, T[]? src)
                 {
+                    if (src == null || src.Length == 0)
+                    {
+                        dest = System.Array.Empty<T>();
+                        return;
+                    }
                     dest = new T[src.Length];
                     src.CopyTo(dest, 0);
                 }
@@ -150,9 +155,10 @@ namespace CUE4Parse_Conversion.Animations
                     var trackIndex = animSequence.FindTrackForBoneIndex(boneIndex);
                     if (trackIndex >= 0)
                     {
-                        CopyArray(out track.KeyQuat, animSequence.RawAnimationData[trackIndex].RotKeys);
-                        CopyArray(out track.KeyPos, animSequence.RawAnimationData[trackIndex].PosKeys);
-                        CopyArray(out track.KeyScale, animSequence.RawAnimationData[trackIndex].ScaleKeys);
+                        var rawTrack = animSequence.RawAnimationData[trackIndex];
+                        CopyArray(out track.KeyQuat, rawTrack?.RotKeys);
+                        CopyArray(out track.KeyPos, rawTrack?.PosKeys);
+                        CopyArray(out track.KeyScale, rawTrack?.ScaleKeys);
                     }
                 }
             }
