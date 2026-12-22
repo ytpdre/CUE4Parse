@@ -62,8 +62,10 @@ public partial class USkeletalMesh : USkinnedAsset, IAssetUserData
         }
         catch (Exception e) { Console.WriteLine("[skmdump] fail " + e.GetType().Name + ":" + e.Message); }
         if (Ar.Game == GAME_WorldofJadeDynasty) Ar.Position += 8;
-        base.Deserialize(Ar, validPos);
+        try { base.Deserialize(Ar, validPos); }
+        catch (System.Exception be) { Console.WriteLine("[skm] base-throw " + be); }
         Console.WriteLine($"[skm] after-base {Name} pos={Ar.Position} props={Properties?.Count}");
+        { var hp = Ar.Position; var hb = Ar.ReadBytes(48); Ar.Position = hp; Console.WriteLine("[skm] head48 " + System.BitConverter.ToString(hb)); }
 
         LODInfo = GetOrDefault<FSkeletalMeshLODGroupSettings[]?>(nameof(LODInfo)) ?? GetOrDefault<FSkeletalMeshLODGroupSettings[]>("SourceModels");
         bHasVertexColors = GetOrDefault<bool>(nameof(bHasVertexColors));
