@@ -25,7 +25,7 @@ public class FStaticMeshRenderData
 
     public FStaticMeshRenderData(FAssetArchive Ar)
     {
-        System.Console.WriteLine($"[trace-rd] start pos={Ar.Position} game={Ar.Game} ver={Ar.Ver} eng={Ar.Versions.EngineVersion} keepMin={Ar.Versions["StaticMesh.KeepMobileMinLODSettingOnDesktop"]} newCooked={Ar.Versions["StaticMesh.UseNewCookedFormat"]}");
+        System.Console.WriteLine($"[trace-rd] start pos={Ar.Position} game={Ar.Game} ver={Ar.Ver} keepMin={Ar.Versions[\"StaticMesh.KeepMobileMinLODSettingOnDesktop\"]} newCooked={Ar.Versions[\"StaticMesh.UseNewCookedFormat\"]}");
         if (Ar.Versions["StaticMesh.KeepMobileMinLODSettingOnDesktop"])
             _ = Ar.Read<int>(); // minMobileLODIdx
 
