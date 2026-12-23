@@ -183,7 +183,9 @@ public class UStaticMesh : UObject
             Sockets = Ar.ReadArray(() => new FPackageIndex(Ar));
         }
 
-        if (!Ar.IsFilterEditorOnly || Ar.Game < GAME_UE4_0)
+        System.Console.WriteLine($"[trace-sm] ifeo={Ar.IsFilterEditorOnly} bCooked={bCooked} game={Ar.Game} pos={Ar.Position} validPos={validPos}");
+        var forceCooked = System.Environment.GetEnvironmentVariable("SM_FORCE_COOKED") == "1";
+        if ((!Ar.IsFilterEditorOnly && !forceCooked) || Ar.Game < GAME_UE4_0)
         {
             Ar.Position = validPos;
             return; // so it doesn't throw
