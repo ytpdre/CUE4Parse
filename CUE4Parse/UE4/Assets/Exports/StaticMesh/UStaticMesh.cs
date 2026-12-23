@@ -194,6 +194,7 @@ public class UStaticMesh : UObject
         // https://github.com/EpicGames/UnrealEngine/blob/ue5-main/Engine/Source/Runtime/Engine/Private/StaticMesh.cpp#L6701
         if (bCooked)
         {
+          try {
             RenderData = Ar.Game switch
             {
                 GAME_DeadIsland2 => new FDeadIsland2StaticMeshRenderData(Ar),
@@ -202,6 +203,8 @@ public class UStaticMesh : UObject
                 GAME_WeHappyFew => new GFPStaticMeshRenderData(Ar, true),
                 _ => new FStaticMeshRenderData(Ar)
             };
+          } catch (System.Exception ex) { System.Console.WriteLine("[trace-sm-err] " + ex.GetType().Name + " : " + ex.Message?.Replace("\n"," | ") + " pos=" + Ar.Position); }
+          System.Console.WriteLine("[trace-sm-rd] rd=" + (RenderData == null ? "null" : ("lods=" + (RenderData.LODs?.Length ?? -1))));
         }
         if (Ar.Game is GAME_UE5_EA_Legacy or GAME_UE5_EA)
         {
