@@ -44,6 +44,7 @@ public class FStaticMeshLODResources
     public FStaticMeshLODResources(FArchive Ar)
     {
         var stripDataFlags = new FStripDataFlags(Ar);
+        System.Console.WriteLine("[lod] strip@" + Ar.Position + " g=" + stripDataFlags.GlobalStripFlags + " c=" + stripDataFlags.ClassStripFlags);
 
         if (Ar.Game == GAME_APBReloaded)
         {
@@ -57,6 +58,7 @@ public class FStaticMeshLODResources
         if (Ar.Game == GAME_TheDivisionResurgence) Ar.Position += 4;
 
         Sections = Ar.ReadArray(() => new FStaticMeshSection(Ar));
+        System.Console.WriteLine("[lod] sections=" + Sections.Length + " @" + Ar.Position);
 
         if (Ar.Game >= GAME_UE5_6)
         {
@@ -65,6 +67,7 @@ public class FStaticMeshLODResources
         if (Ar.Game >= GAME_UE4_0)
         {
             MaxDeviation = Ar.Read<float>();
+            System.Console.WriteLine("[lod] maxDev=" + MaxDeviation + " @" + Ar.Position);
         }
 
         if (Ar.Game is GAME_ThePathless or GAME_ARKSurvivalAscended or GAME_MonsterHunterOutlanders) Ar.Position += 4;
@@ -91,6 +94,7 @@ public class FStaticMeshLODResources
         if (Ar.Game != GAME_Splitgate)
             bIsLODCookedOut = Ar.ReadBoolean();
         var bInlined = Ar.ReadBoolean() || Ar.Game == GAME_RogueCompany;
+        System.Console.WriteLine("[lod] cookedOut=" + bIsLODCookedOut + " inlined=" + bInlined + " @" + Ar.Position);
 
         if (Ar.Game is GAME_LordOfMysteries) Ar.Position += 4;
 
