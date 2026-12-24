@@ -4,6 +4,7 @@ using CUE4Parse.UE4.Assets.Readers;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.Meshes;
+using CUE4Parse.UE4.Objects.RenderCore;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using Newtonsoft.Json;
@@ -175,7 +176,14 @@ public class FStaticMeshLODResources
 
             if (bInlined)
             {
-                SerializeBuffers(Ar);
+                if (emiMode == "emilod" && SerializeBuffersEmi(Ar))
+                {
+                    System.Console.WriteLine("[lod] inlined-emilod @" + Ar.Position);
+                }
+                else
+                {
+                    SerializeBuffers(Ar);
+                }
                 switch (Ar.Game)
                 {
                     case GAME_RogueCompany:
@@ -382,6 +390,250 @@ public class FStaticMeshLODResources
         }
 
         if (Ar.Game == GAME_SeaOfThieves) Ar.Position += 17;
+    }
+
+    // ===== EMI cooked UE5.1 layout (scheme B) =====
+    // Actual layout decoded from Engine/Content/EngineMeshes/Sphere.uasset @34326:
+    //   +  0  FStripDataFlags 2B
+    //   +  2  Position.Stride(12) NumVertices(323) itemSize(12) itemCount(323) then payload
+    //        VertexBuffer: FStripDataFlags 2B, NumTexCoords, NumVertices, UseFullPrecisionUVs(4B bool),
+    //        UseHighPrecisionTangentBasis(4B bool), tangent itemSize(8)+itemCount, tangent payload,
+    //        texcoord itemSize(4)+itemCount, texcoord payload (half2)
+    //        ColorVertexBuffer: standard FColorVertexBuffer (may be empty)
+    //        Index x4: marker(1) + byteLength + payload
+    //   end  FStaticMeshBuffersSize (SerializedBuffersSize == sum of payload bytes)
+    public bool SerializeBuffersEmi(FArchive Ar)
+    {
+        var start = Ar.Position;
+        var ok = false;
+        try
+        {
+            ok = SerializeBuffersEmiCore(Ar);
+        }
+        catch (System.Exception e)
+        {
+            System.Console.WriteLine("[emilod] EXC @" + start + " " + e.GetType().Name + ": " + e.Message);
+        }
+        if (!ok) Ar.Position = start;
+        return ok;
+    }
+
+    private bool SerializeBuffersEmiCore(FArchive Ar)
+    {
+        var tag = "[emilod] @" + Ar.Position;
+        var gFlag = Ar.Read<byte>();
+        var cFlag = Ar.Read<byte>();
+        if (gFlag > 7 || cFlag > 7)
+        {
+            System.Console.WriteLine(tag + " REJECT stripflags g=" + gFlag + " c=" + cFlag);
+            return false;
+        }
+
+        var posStride = Ar.Read<int>();
+        var posCount = Ar.Read<int>();
+        var posItemSize = Ar.Read<int>();
+        var posItemCount = Ar.Read<int>();
+        if (posStride < 12 || posStride > 32 || posItemSize != posStride || posItemCount != posCount
+            || posCount <= 0 || posCount > 4000000)
+        {
+            System.Console.WriteLine(tag + " REJECT pos stride=" + posStride + " nv=" + posCount + " isz=" + posItemSize + " icnt=" + posItemCount);
+            return false;
+        }
+
+        var verts = new FVector[posCount];
+        double rMin = double.MaxValue, rMax = 0d;
+        for (var i = 0; i < posCount; i++)
+        {
+            var x = Ar.Read<float>();
+            var y = Ar.Read<float>();
+            var z = Ar.Read<float>();
+            if (posStride > 12) Ar.Position += posStride - 12;
+            if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
+            {
+                System.Console.WriteLine(tag + " REJECT pos nonfinite i=" + i);
+                return false;
+            }
+            verts[i] = new FVector(x, y, z);
+            var r = System.Math.Sqrt((double) x * x + (double) y * y + (double) z * z);
+            if (r < rMin) rMin = r;
+            if (r > rMax) rMax = r;
+        }
+
+        var vbG = Ar.Read<byte>();
+        var vbC = Ar.Read<byte>();
+        if (vbG > 7 || vbC > 7)
+        {
+            System.Console.WriteLine(tag + " REJECT vb stripflags g=" + vbG + " c=" + vbC);
+            return false;
+        }
+
+        var numTexCoords = Ar.Read<int>();
+        var numVertices = Ar.Read<int>();
+        var fullPrecUv = Ar.Read<int>() != 0;
+        var highPrecTan = Ar.Read<int>() != 0;
+        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8 || highPrecTan || fullPrecUv)
+        {
+            System.Console.WriteLine(tag + " REJECT vb meta ntc=" + numTexCoords + " nv=" + numVertices + " full=" + fullPrecUv + " high=" + highPrecTan);
+            return false;
+        }
+
+        var tanItemSize = Ar.Read<int>();
+        var tanItemCount = Ar.Read<int>();
+        if (tanItemCount != numVertices || tanItemSize < 8 || tanItemSize > 96)
+        {
+            System.Console.WriteLine(tag + " REJECT tangent isz=" + tanItemSize + " icnt=" + tanItemCount);
+            return false;
+        }
+
+        var tanRaw = Ar.ReadBytes(tanItemSize * tanItemCount);
+
+        var uvItemSize = Ar.Read<int>();
+        var uvItemCount = Ar.Read<int>();
+        if (uvItemCount != numVertices * numTexCoords || uvItemSize != numTexCoords * 4)
+        {
+            System.Console.WriteLine(tag + " REJECT texcoord isz=" + uvItemSize + " icnt=" + uvItemCount + " ntc=" + numTexCoords);
+            return false;
+        }
+
+        var uvRaw = Ar.ReadBytes(uvItemSize * uvItemCount);
+
+        var uvItems = new FStaticMeshUVItem[numVertices];
+        for (var i = 0; i < numVertices; i++)
+        {
+            var tOff = i * tanItemSize;
+            var n0 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff) ^ 0x80808080u);
+            var n1 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff + 4) ^ 0x80808080u);
+            var uOff = i * uvItemSize;
+            var uv = new FMeshUVFloat[numTexCoords];
+            for (var t = 0; t < numTexCoords; t++)
+            {
+                uv[t] = new FMeshUVFloat(
+                    (float) System.BitConverter.ToHalf(uvRaw, uOff + t * 4),
+                    (float) System.BitConverter.ToHalf(uvRaw, uOff + t * 4 + 2));
+            }
+            uvItems[i] = new FStaticMeshUVItem([n0, n0, n1], uv);
+        }
+
+        ColorVertexBuffer = new FColorVertexBuffer(Ar);
+        var colorBytes = ColorVertexBuffer.NumVertices * ColorVertexBuffer.Stride;
+
+        var triTotal = 0;
+        foreach (var s in Sections) triTotal += s.NumTriangles;
+        var expectLen = triTotal * 6;
+        if (expectLen <= 0)
+        {
+            System.Console.WriteLine(tag + " REJECT sections tri=" + triTotal);
+            return false;
+        }
+
+        var idx = new FRawStaticIndexBuffer[4];
+        var lens = new int[4];
+        for (var seg = 0; seg < 4; seg++)
+        {
+            var want = seg == 0 ? expectLen : lens[0];
+            if (!TryScanEmiIndexSegment(Ar, want, 160, out var indices, out var gotLen))
+            {
+                System.Console.WriteLine(tag + " REJECT index seg=" + seg + " want=" + want + " at=" + Ar.Position);
+                return false;
+            }
+            var ib = new FRawStaticIndexBuffer();
+            ib.SetIndices(indices.AsSpan());
+            idx[seg] = ib;
+            lens[seg] = gotLen;
+        }
+
+        var maxIdx = 0;
+        var mainBuf = idx[0].Buffer;
+        if (mainBuf is not null)
+        {
+            foreach (var v in mainBuf)
+                if ((int) v > maxIdx) maxIdx = (int) v;
+        }
+        if (maxIdx >= numVertices)
+        {
+            System.Console.WriteLine(tag + " REJECT idx max=" + maxIdx + " nv=" + numVertices);
+            return false;
+        }
+        if (Sections.Length > 0 && Sections[0].MaxVertexIndex >= numVertices)
+        {
+            System.Console.WriteLine(tag + " REJECT section max=" + Sections[0].MaxVertexIndex + " nv=" + numVertices);
+            return false;
+        }
+
+        var computed = posItemSize * posItemCount + tanItemSize * tanItemCount + uvItemSize * uvItemCount
+                       + colorBytes + lens[0] + lens[1] + lens[2] + lens[3];
+        if (!TryScanEmiU32(Ar, (uint) computed, 2048, out var sizeAt))
+        {
+            System.Console.WriteLine(tag + " REJECT buffersize computed=" + computed + " at=" + Ar.Position);
+            return false;
+        }
+
+        var pvb = new FPositionVertexBuffer();
+        pvb.Verts = verts;
+        pvb.Stride = posStride;
+        pvb.NumVertices = posCount;
+        PositionVertexBuffer = pvb;
+
+        var vb = new FStaticMeshVertexBuffer();
+        vb.NumTexCoords = numTexCoords;
+        vb.NumVertices = numVertices;
+        vb.Strides = tanItemSize;
+        vb.UseFullPrecisionUVs = fullPrecUv;
+        vb.UseHighPrecisionTangentBasis = highPrecTan;
+        vb.UV = uvItems;
+        VertexBuffer = vb;
+
+        NumVertices = posCount;
+        IndexBuffer = idx[0];
+        ReversedIndexBuffer = idx[1];
+        DepthOnlyIndexBuffer = idx[2];
+        ReversedDepthOnlyIndexBuffer = idx[3];
+
+        Ar.Position = sizeAt;
+        System.Console.WriteLine(tag + " OK nv=" + posCount + " tri=" + triTotal + " len=" + lens[0]
+            + " color=" + colorBytes + " bufSize=" + computed + " r=[" + rMin.ToString("F3") + "," + rMax.ToString("F3") + "]");
+        return true;
+    }
+
+    private static bool TryScanEmiIndexSegment(FArchive Ar, int expectLen, int maxGap, out ushort[] indices, out int gotLen)
+    {
+        indices = [];
+        gotLen = 0;
+        var save = Ar.Position;
+        for (var d = 0; d <= maxGap; d += 2)
+        {
+            var pos = save + d;
+            if (pos + 8L + expectLen > Ar.Length) break;
+            Ar.Position = pos;
+            if (Ar.Read<int>() != 1) continue;
+            var len = Ar.Read<int>();
+            if (len != expectLen || len % 2 != 0) continue;
+            var raw = Ar.ReadBytes(len);
+            indices = new ushort[len / 2];
+            System.Buffer.BlockCopy(raw, 0, indices, 0, len);
+            gotLen = len;
+            return true;
+        }
+        Ar.Position = save;
+        return false;
+    }
+
+    private static bool TryScanEmiU32(FArchive Ar, uint expect, int maxGap, out long at)
+    {
+        at = 0;
+        var save = Ar.Position;
+        for (var d = 0; d <= maxGap; d += 4)
+        {
+            var pos = save + d;
+            if (pos + 4L > Ar.Length) break;
+            Ar.Position = pos;
+            if (Ar.Read<uint>() != expect) continue;
+            at = pos;
+            Ar.Position = save;
+            return true;
+        }
+        Ar.Position = save;
+        return false;
     }
 
     public void SerializeBuffers(FArchive Ar)
