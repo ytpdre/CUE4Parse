@@ -196,7 +196,7 @@ public class UStaticMesh : UObject
         {
           var p0 = Ar.Position;
           try {
-            var hx = Ar.ReadBytes(128);
+            var hx = Ar.ReadBytes(512);
             System.Console.WriteLine("[trace-hex] @ " + p0 + " " + System.BitConverter.ToString(hx).Replace("-", ""));
           } catch (System.Exception) { }
           Ar.Position = p0;
