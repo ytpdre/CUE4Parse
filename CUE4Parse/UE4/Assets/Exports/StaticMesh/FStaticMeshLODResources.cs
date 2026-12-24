@@ -299,6 +299,10 @@ public class FStaticMeshLODResources
             }
             else if (Ar is FAssetArchive assetArchive)
             {
+                if (emiMode == "emilod" || emiMode == "emibulk")
+                {
+                    EmiBulkDiag(assetArchive, bInlined);
+                }
                 var bulkData = new FByteBulkData(assetArchive);
                 if (bulkData.Header.ElementCount > 0 && bulkData.Data != null)
                 {
@@ -492,6 +496,66 @@ public class FStaticMeshLODResources
     //        ColorVertexBuffer: standard FColorVertexBuffer (may be empty)
     //        Index x4: marker(1) + byteLength + payload
     //   end  FStaticMeshBuffersSize (SerializedBuffersSize == sum of payload bytes)
+    private static void EmiBulkDiag(FAssetArchive ar, bool inlined)
+    {
+        var p = ar.Position;
+        try
+        {
+            var n = 128;
+            if (p + n > ar.Length) n = (int) System.Math.Max(0, ar.Length - p);
+            var sb = new System.Text.StringBuilder();
+            for (var i = 0; i < n; i++) sb.Append(ar.Read<byte>().ToString("x2"));
+            System.Console.WriteLine("[emibulk] pos=" + p + " len=" + ar.Length + " inlined=" + inlined
+                + " mapLen=" + (ar.BulkDataMap?.Length ?? -1)
+                + " owner=" + (ar.Owner == null ? "null" : ar.Owner.GetType().Name));
+            System.Console.WriteLine("[emibulk] hex=" + sb);
+        }
+        catch (System.Exception e) { System.Console.WriteLine("[emibulk] hexEXC " + e.GetType().Name + ": " + e.Message); }
+        ar.Position = p;
+        for (var off = 0; off <= 16; off += 4)
+        {
+            ar.Position = p + off;
+            try
+            {
+                var flags = ar.Read<uint>();
+                var cnt = ar.Read<int>();
+                var sod = ar.Read<uint>();
+                var oif = ar.Read<long>();
+                var ci = ar.Read<byte>();
+                System.Console.WriteLine("[emibulk] cand off=" + off + " flags=0x" + flags.ToString("x8")
+                    + " cnt=" + cnt + " sod=" + sod + " off64=" + oif + " ci=" + ci);
+            }
+            catch (System.Exception e) { System.Console.WriteLine("[emibulk] cand off=" + off + " EXC " + e.GetType().Name + ": " + e.Message); }
+        }
+        ar.Position = p;
+        try
+        {
+            var bulk = new FByteBulkData(ar);
+            System.Console.WriteLine("[emibulk] bulk flags=0x" + ((uint) bulk.Header.BulkDataFlags).ToString("x8")
+                + " cnt=" + bulk.Header.ElementCount + " sod=" + bulk.Header.SizeOnDisk
+                + " off=" + bulk.Header.OffsetInFile);
+            var data = bulk.Data;
+            System.Console.WriteLine("[emibulk] data " + (data == null ? "null" : data.Length.ToString()));
+            if (data != null)
+            {
+                var sb2 = new System.Text.StringBuilder();
+                var m = System.Math.Min(96, data.Length);
+                for (var i = 0; i < m; i++) sb2.Append(data[i].ToString("x2"));
+                System.Console.WriteLine("[emibulk] datahex=" + sb2);
+                var okB = false;
+                try
+                {
+                    using var tempAr = new FByteArchive("EmiBulkReader", data, ar.Versions);
+                    okB = SerializeBuffersEmi(tempAr);
+                    System.Console.WriteLine("[emibulk] emilod-on-bulk ok=" + okB + " @" + tempAr.Position);
+                }
+                catch (System.Exception e) { System.Console.WriteLine("[emibulk] emilod-on-bulk EXC " + e.GetType().Name + ": " + e.Message); }
+            }
+        }
+        catch (System.Exception e) { System.Console.WriteLine("[emibulk] bulkEXC " + e.GetType().Name + ": " + e.Message); }
+        ar.Position = p;
+    }
+
     public bool SerializeBuffersEmi(FArchive Ar)
     {
         var start = Ar.Position;
