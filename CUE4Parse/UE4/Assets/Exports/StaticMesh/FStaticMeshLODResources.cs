@@ -237,13 +237,31 @@ public class FStaticMeshLODResources
         bool bInlined;
         if (emiMode == "emilod")
         {
-            // Cooked UE5.1 layout verified from Sphere/EditorSkySphere: MaxDeviation is
-            // followed directly by a 4-byte bInlined (== 1) and then the 2-byte
-            // SerializeBuffers entry flag (1, 0). There is no bIsLODCookedOut field here;
-            // reading it consumed bInlined and then threw "Invalid bool value (786433)"
-            // on (1, 0, 0x0c, 0).
-            bInlined = Ar.ReadBoolean();
-            System.Console.WriteLine("[lod] emilod-head @" + Ar.Position + " inlined=" + bInlined);
+            // Cooked UE5.1 layout: after MaxDeviation the bool count varies between assets.
+            // Sphere/EditorSkySphere has a single 4-byte bInlined, while game meshes such as
+            // SM_Bed_09/FBX_book carry bIsLODCookedOut + bInlined before the 2-byte
+            // SerializeBuffers entry flag (1, 0). Probe both layouts and accept the one whose
+            // entry flag plus Stride/NumVertices pair is self-consistent, so a wrongly consumed
+            // bool can no longer push the parser into a bogus FByteBulkData header.
+            var emiHeadPos = Ar.Position;
+            if (EmiHeadValid(Ar, emiHeadPos, true, out var emiCookedOut, out var emiInlined, out var emiEntry))
+            {
+                bIsLODCookedOut = emiCookedOut;
+                bInlined = emiInlined;
+                Ar.Position = emiEntry;
+                System.Console.WriteLine("[lod] emilod-head two-bools @" + emiHeadPos + " entry=" + emiEntry + " inlined=" + emiInlined);
+            }
+            else if (EmiHeadValid(Ar, emiHeadPos, false, out _, out emiInlined, out emiEntry))
+            {
+                bInlined = emiInlined;
+                Ar.Position = emiEntry;
+                System.Console.WriteLine("[lod] emilod-head one-bool @" + emiHeadPos + " entry=" + emiEntry + " inlined=" + emiInlined);
+            }
+            else
+            {
+                bInlined = Ar.ReadBoolean();
+                System.Console.WriteLine("[lod] emilod-head fallback @" + Ar.Position + " p=" + emiHeadPos + " inlined=" + bInlined);
+            }
         }
         else
         {
@@ -496,6 +514,52 @@ public class FStaticMeshLODResources
     //        ColorVertexBuffer: standard FColorVertexBuffer (may be empty)
     //        Index x4: marker(1) + byteLength + payload
     //   end  FStaticMeshBuffersSize (SerializedBuffersSize == sum of payload bytes)
+    private static bool EmiHeadValid(FArchive ar, long p, bool twoBools, out bool cookedOut, out bool inlined, out long entryPos)
+    {
+        cookedOut = false;
+        inlined = false;
+        entryPos = p;
+        var save = ar.Position;
+        try
+        {
+            ar.Position = p;
+            if (twoBools)
+            {
+                var a = ar.Read<int>();
+                var b = ar.Read<int>();
+                if (a is not (0 or 1) || b is not (0 or 1) || b != 1) return false;
+                cookedOut = a != 0;
+                inlined = true;
+            }
+            else
+            {
+                var a = ar.Read<int>();
+                if (a is not (0 or 1) || a != 1) return false;
+                inlined = true;
+            }
+
+            entryPos = ar.Position;
+            if (ar.Read<byte>() != 1 || ar.Read<byte>() != 0) return false;
+            var stride = ar.Read<int>();
+            var count = ar.Read<int>();
+            var stride2 = ar.Read<int>();
+            var count2 = ar.Read<int>();
+            if (stride is < 4 or > 64 || stride % 4 != 0) return false;
+            if (count is <= 0 or > 4000000) return false;
+            if (stride2 != stride || count2 != count) return false;
+            if (entryPos + 18L + (long) stride * count > ar.Length) return false;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            ar.Position = save;
+        }
+    }
+
     private void EmiBulkDiag(FAssetArchive ar, bool inlined)
     {
         var p = ar.Position;
