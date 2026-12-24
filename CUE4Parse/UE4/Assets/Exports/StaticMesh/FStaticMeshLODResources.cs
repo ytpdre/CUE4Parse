@@ -100,9 +100,21 @@ public class FStaticMeshLODResources
                         }
                         catch (System.Exception emiE2)
                         {
-                            if (emiCand++ < 40)
+                            if (emiCand++ < 6)
+                            {
                                 System.Console.WriteLine("[lodscan] CAND delta=" + emiDelta + " pre=" + emiPre + " abs=" + emiPos
                                     + " stride=" + emiStride + " nv=" + emiNv + " ERR " + emiE2.GetType().Name + ": " + emiE2.Message);
+                                var _after = emiPos + 8L + (long)emiNv * emiStride;
+                                if (_after + 384 < Ar.Length)
+                                {
+                                    var _save = Ar.Position;
+                                    Ar.Position = _after;
+                                    var _b2 = Ar.ReadBytes(384);
+                                    for (var _k2 = 0; _k2 < _b2.Length; _k2 += 16)
+                                        System.Console.WriteLine("[lodafter] C" + emiCand + " @" + (_after + _k2) + " " + System.Convert.ToHexString(_b2, _k2, System.Math.Min(16, _b2.Length - _k2)));
+                                    Ar.Position = _save;
+                                }
+                            }
                             continue;
                         }
                         if (PositionVertexBuffer?.Verts is { Length: > 0 } emiVerts)
