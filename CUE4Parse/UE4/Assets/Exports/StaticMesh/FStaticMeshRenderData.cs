@@ -40,8 +40,12 @@ public class FStaticMeshRenderData
             var _p0 = Ar.Position;
             try
             {
-                var _b = Ar.ReadBytes(160);
-                System.Console.WriteLine("[rd-hex] @" + _p0 + " len=" + Ar.Length + " " + System.Convert.ToHexString(_b));
+                var _b = Ar.ReadBytes(512);
+                for (var _k = 0; _k < _b.Length; _k += 32)
+                {
+                    var _n = System.Math.Min(32, _b.Length - _k);
+                    System.Console.WriteLine("[rd'" + "'hex] @" + (_p0 + _k) + " " + System.Convert.ToHexString(_b, _k, _n));
+                }
             }
             catch (System.Exception _e) { System.Console.WriteLine("[rd-hex] fail " + _e.Message); }
             Ar.Position = _p0;
