@@ -78,6 +78,7 @@ public class FStaticMeshLODResources
             var emiExpect = Sections.Length > 0 ? Sections[0].MaxVertexIndex + 1 : 0;
             System.Console.WriteLine("[lodscan] base=" + emiBase + " expectVerts=" + emiExpect + " sections=" + Sections.Length);
             var emiHit = false;
+            var emiCand = 0;
             for (var emiDelta = 0; emiDelta <= 2048 && !emiHit; emiDelta++)
             {
                 foreach (var emiPre in new[] { 0, 1, 4, 5, 8, 9, 12, 16 })
@@ -93,7 +94,17 @@ public class FStaticMeshLODResources
                         if (emiExpect > 0 && emiNv != emiExpect) continue;
                         if (emiStride is not (8 or 12 or 16 or 20 or 24)) continue;
                         Ar.Position = emiPos;
-                        SerializeBuffers(Ar);
+                        try
+                        {
+                            SerializeBuffers(Ar);
+                        }
+                        catch (System.Exception emiE2)
+                        {
+                            if (emiCand++ < 40)
+                                System.Console.WriteLine("[lodscan] CAND delta=" + emiDelta + " pre=" + emiPre + " abs=" + emiPos
+                                    + " stride=" + emiStride + " nv=" + emiNv + " ERR " + emiE2.GetType().Name + ": " + emiE2.Message);
+                            continue;
+                        }
                         if (PositionVertexBuffer?.Verts is { Length: > 0 } emiVerts)
                         {
                             System.Console.WriteLine("[lodscan] HIT delta=" + emiDelta + " pre=" + emiPre + " abs=" + emiPos
