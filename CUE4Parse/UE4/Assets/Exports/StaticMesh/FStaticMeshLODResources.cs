@@ -496,7 +496,7 @@ public class FStaticMeshLODResources
     //        ColorVertexBuffer: standard FColorVertexBuffer (may be empty)
     //        Index x4: marker(1) + byteLength + payload
     //   end  FStaticMeshBuffersSize (SerializedBuffersSize == sum of payload bytes)
-    private static void EmiBulkDiag(FAssetArchive ar, bool inlined)
+    private void EmiBulkDiag(FAssetArchive ar, bool inlined)
     {
         var p = ar.Position;
         try
