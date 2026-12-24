@@ -23,6 +23,8 @@ public class FStaticMeshRenderData
 
     public FStaticMeshRenderData() { }
 
+    private static int _emiRdDumpCount;
+
     public FStaticMeshRenderData(FAssetArchive Ar)
     {
         var _km = Ar.Versions["StaticMesh.KeepMobileMinLODSettingOnDesktop"];
@@ -30,6 +32,20 @@ public class FStaticMeshRenderData
         System.Console.WriteLine("[trace-rd] start pos=" + Ar.Position + " game=" + Ar.Game + " ver=" + Ar.Ver + " keepMin=" + _km + " newCooked=" + _nc);
         if (Ar.Versions["StaticMesh.KeepMobileMinLODSettingOnDesktop"])
             _ = Ar.Read<int>(); // minMobileLODIdx
+
+        var _emiDump = (System.Environment.GetEnvironmentVariable("EMI_RD_DUMP") ?? "") == "1";
+        if (_emiDump && _emiRdDumpCount < 3)
+        {
+            _emiRdDumpCount++;
+            var _p0 = Ar.Position;
+            try
+            {
+                var _b = Ar.ReadBytes(160);
+                System.Console.WriteLine("[rd-hex] @" + _p0 + " len=" + Ar.Length + " " + System.Convert.ToHexString(_b));
+            }
+            catch (System.Exception _e) { System.Console.WriteLine("[rd-hex] fail " + _e.Message); }
+            Ar.Position = _p0;
+        }
 
         if (Ar.Game == GAME_TonyHawkProSkater34 && !Ar.ReadBoolean()) return;
 
@@ -63,7 +79,12 @@ public class FStaticMeshRenderData
         }
         else
         {
-        LODs = Ar.ReadArray(() => new FStaticMeshLODResources(Ar));
+            var _lp = Ar.Position;
+            var _lc = Ar.Read<int>();
+            Ar.Position = _lp;
+            System.Console.WriteLine("[rd-lod] countPos=" + _lp + " count=" + _lc);
+            LODs = Ar.ReadArray(() => new FStaticMeshLODResources(Ar));
+            System.Console.WriteLine("[rd-lod] end=@" + Ar.Position + " lods=" + (LODs?.Length ?? -1));
             if (Ar.Game < GAME_UE4_0) return;
         }
 
@@ -76,7 +97,9 @@ public class FStaticMeshRenderData
 
         if (Ar.Game >= GAME_UE5_0)
         {
+            System.Console.WriteLine("[rd-nanite] start=@" + Ar.Position);
             NaniteResources = new FNaniteResources(Ar);
+            System.Console.WriteLine("[rd-nanite] end=@" + Ar.Position);
 
             if (Ar.Game is >= GAME_UE5_5 or GAME_SilverPalace)
             {
