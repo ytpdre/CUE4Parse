@@ -158,11 +158,25 @@ public class FStaticMeshLODResources
         if (Ar.Game is GAME_ArenaBreakoutMobile) Ar.SkipFixedArray(28);
 
         var bIsLODCookedOut = false;
-        if (Ar.Game != GAME_Splitgate && emiMode != "skip0")
-            bIsLODCookedOut = Ar.ReadBoolean();
-        if (emiMode == "skip1") Ar.Position += 4;
-        if (emiMode == "nostrip") bIsLODCookedOut = false;
-        var bInlined = Ar.ReadBoolean() || Ar.Game == GAME_RogueCompany;
+        bool bInlined;
+        if (emiMode == "emilod")
+        {
+            // Cooked UE5.1 layout verified from Sphere/EditorSkySphere: MaxDeviation is
+            // followed directly by a 4-byte bInlined (== 1) and then the 2-byte
+            // SerializeBuffers entry flag (1, 0). There is no bIsLODCookedOut field here;
+            // reading it consumed bInlined and then threw "Invalid bool value (786433)"
+            // on (1, 0, 0x0c, 0).
+            bInlined = Ar.ReadBoolean();
+            System.Console.WriteLine("[lod] emilod-head @" + Ar.Position + " inlined=" + bInlined);
+        }
+        else
+        {
+            if (Ar.Game != GAME_Splitgate && emiMode != "skip0")
+                bIsLODCookedOut = Ar.ReadBoolean();
+            if (emiMode == "skip1") Ar.Position += 4;
+            if (emiMode == "nostrip") bIsLODCookedOut = false;
+            bInlined = Ar.ReadBoolean() || Ar.Game == GAME_RogueCompany;
+        }
         System.Console.WriteLine("[lod] cookedOut=" + bIsLODCookedOut + " inlined=" + bInlined + " @" + Ar.Position
             + " mode=" + (emiMode.Length == 0 ? "default" : emiMode));
 
