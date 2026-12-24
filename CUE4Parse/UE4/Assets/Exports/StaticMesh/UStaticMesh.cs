@@ -194,6 +194,12 @@ public class UStaticMesh : UObject
         // https://github.com/EpicGames/UnrealEngine/blob/ue5-main/Engine/Source/Runtime/Engine/Private/StaticMesh.cpp#L6701
         if (bCooked)
         {
+          var p0 = Ar.Position;
+          try {
+            var hx = Ar.ReadBytes(p0, 128);
+            System.Console.WriteLine("[trace-hex] @ " + p0 + " " + System.BitConverter.ToString(hx).Replace("-", ""));
+          } catch (System.Exception) { }
+          Ar.Position = p0;
           try {
             RenderData = Ar.Game switch
             {
