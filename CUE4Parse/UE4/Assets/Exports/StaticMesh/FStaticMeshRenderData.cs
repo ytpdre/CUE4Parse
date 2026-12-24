@@ -90,20 +90,29 @@ public class FStaticMeshRenderData
             LODs = Ar.ReadArray(() => new FStaticMeshLODResources(Ar));
             System.Console.WriteLine("[rd-lod] end=@" + Ar.Position + " lods=" + (LODs?.Length ?? -1));
             if (Ar.Game < GAME_UE4_0) return;
-            if (Ar.Game == GAME_UE5_1 && System.Environment.GetEnvironmentVariable("EMI_LOD_MODE") == "emilod")
+            if (Ar.Game >= GAME_UE5_0 && System.Environment.GetEnvironmentVariable("EMI_LOD_MODE") == "emilod")
             {
-                var savePos = Ar.Position;
-                var hexStart = System.Math.Max(0L, savePos - 8);
-                Ar.Position = hexStart;
-                var hex = Ar.ReadBytes(240);
-                Ar.Position = savePos;
-                for (var hi = 0; hi < hex.Length; hi += 16)
+                var lod0 = LODs.Length > 0 ? LODs[0] : null;
+                var evs = lod0?.PositionVertexBuffer?.Verts;
+                if (lod0 != null && lod0.IndexBuffer != null && evs is { Length: > 0 })
                 {
-                    var sb = new System.Text.StringBuilder();
-                    sb.Append("[hex] @").Append(hexStart + hi).Append(':');
-                    for (var hj = hi; hj < System.Math.Min(hi + 16, hex.Length); hj++)
-                        sb.Append(' ').Append(hex[hj].ToString("x2"));
-                    System.Console.WriteLine(sb.ToString());
+                    double x0 = evs[0].X, y0 = evs[0].Y, z0 = evs[0].Z;
+                    double x1 = x0, y1 = y0, z1 = z0;
+                    foreach (var v in evs)
+                    {
+                        if (v.X < x0) x0 = v.X; else if (v.X > x1) x1 = v.X;
+                        if (v.Y < y0) y0 = v.Y; else if (v.Y > y1) y1 = v.Y;
+                        if (v.Z < z0) z0 = v.Z; else if (v.Z > z1) z1 = v.Z;
+                    }
+                    var eo = new FVector((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                    var ee = new FVector((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2);
+                    Bounds = new FBoxSphereBounds(eo, ee, (float) System.Math.Sqrt(ee.X * ee.X + ee.Y * ee.Y + ee.Z * ee.Z));
+                    bLODsShareStaticLighting = false;
+                    var ess = new float[MAX_STATIC_LODS_UE4];
+                    for (var si = 0; si < ess.Length; si++) ess[si] = si < LODs.Length ? (si == 0 ? 1f : 0.5f) : 0f;
+                    ScreenSize = ess;
+                    System.Console.WriteLine("[rd] emilod-tail-skip @" + Ar.Position + " lods=" + LODs.Length + " verts=" + evs.Length);
+                    return;
                 }
             }
         }
