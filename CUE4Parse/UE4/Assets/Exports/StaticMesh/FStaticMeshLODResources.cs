@@ -61,33 +61,76 @@ public class FStaticMeshLODResources
 
         if (emiMode == "emilod")
         {
-            // Cooked UE5.1: int32 NumSections, one extra int32, then 36B per section
-            // (5 x int32 + 4 x 4-byte bool). Stock reader assumes 40B/section which only
-            // matches single-section meshes and shifts by 4B for every extra section.
+            // Cooked UE5.1 section array: the stock reader assumes 5 int32 + 5 bool (40B) per
+            // section with no padding, which is exact for single-section meshes only. Multi
+            // section meshes in this batch are 4B shorter, so probe (pad, secLen) candidates and
+            // arbitrate with the fields that follow: float MaxDeviation, 4-byte bInlined (0/1)
+            // and the 2-byte SerializeBuffers entry flags.
             var secCount = Ar.Read<int>();
-            Ar.Position += 4;
+            var secStart = Ar.Position;
+            var secPad = 0;
+            var secLen = 40;
+            long secEnd = -1;
             if (secCount < 0 || secCount > 8192)
             {
                 System.Console.WriteLine("[lod] emi-sections REJECT count=" + secCount + " @" + Ar.Position);
-                secCount = 0;
             }
-            Sections = new FStaticMeshSection[secCount];
-            for (var si = 0; si < secCount; si++)
+            else
             {
-                Sections[si] = new FStaticMeshSection
+                var pads = new[] { 0, 4 };
+                var lens = new[] { 40, 36 };
+                foreach (var pad in pads)
                 {
-                    MaterialIndex = Ar.Read<int>(),
-                    FirstIndex = Ar.Read<int>(),
-                    NumTriangles = Ar.Read<int>(),
-                    MinVertexIndex = Ar.Read<int>(),
-                    MaxVertexIndex = Ar.Read<int>(),
-                    bEnableCollision = Ar.Read<int>() != 0,
-                    bCastShadow = Ar.Read<int>() != 0,
-                    bForceOpaque = Ar.Read<int>() != 0,
-                    bVisibleInRayTracing = Ar.Read<int>() != 0
-                };
+                    foreach (var len in lens)
+                    {
+                        var end = secStart + pad + (long) secCount * len;
+                        if (end + 16 > Ar.Length) continue;
+                        Ar.Position = end;
+                        var md = Ar.Read<float>();
+                        var inl = Ar.Read<int>();
+                        var g = Ar.ReadByte();
+                        var c = Ar.ReadByte();
+                        if (!float.IsFinite(md) || Math.Abs(md) > 1e6f) continue;
+                        if (inl is not (0 or 1)) continue;
+                        if (g > 1 || c > 7) continue;
+                        secPad = pad;
+                        secLen = len;
+                        secEnd = end;
+                        break;
+                    }
+                    if (secEnd >= 0) break;
+                }
+                if (secEnd >= 0)
+                {
+                    Ar.Position = secStart + secPad;
+                    Sections = new FStaticMeshSection[secCount];
+                    for (var si = 0; si < secCount; si++)
+                    {
+                        var sec = new FStaticMeshSection
+                        {
+                            MaterialIndex = Ar.Read<int>(),
+                            FirstIndex = Ar.Read<int>(),
+                            NumTriangles = Ar.Read<int>(),
+                            MinVertexIndex = Ar.Read<int>(),
+                            MaxVertexIndex = Ar.Read<int>(),
+                            bEnableCollision = Ar.Read<int>() != 0,
+                            bCastShadow = Ar.Read<int>() != 0,
+                            bForceOpaque = Ar.Read<int>() != 0,
+                            bVisibleInRayTracing = Ar.Read<int>() != 0
+                        };
+                        if (secLen == 40) sec.bAffectDistanceFieldLighting = Ar.Read<int>() != 0;
+                        Sections[si] = sec;
+                    }
+                    Ar.Position = secEnd;
+                }
+                else
+                {
+                    Ar.Position = secStart;
+                    System.Console.WriteLine("[lod] emi-sections REJECT probe count=" + secCount + " @" + secStart);
+                    Sections = [];
+                }
             }
-            System.Console.WriteLine("[lod] emi-sections=" + secCount + " @" + Ar.Position);
+            System.Console.WriteLine("[lod] emi-sections=" + Sections.Length + " pad=" + secPad + " len=" + secLen + " @" + Ar.Position);
         }
         else
         {
@@ -518,7 +561,7 @@ public class FStaticMeshLODResources
         var numVertices = Ar.Read<int>();
         var fullPrecUv = Ar.Read<int>() != 0;
         var highPrecTan = Ar.Read<int>() != 0;
-        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8 || highPrecTan)
+        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8 || (highPrecTan && tanItemSize < 32))
         {
             System.Console.WriteLine(tag + " REJECT vb meta ntc=" + numTexCoords + " nv=" + numVertices + " full=" + fullPrecUv + " high=" + highPrecTan);
             return false;
@@ -549,8 +592,24 @@ public class FStaticMeshLODResources
         for (var i = 0; i < numVertices; i++)
         {
             var tOff = i * tanItemSize;
-            var n0 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff) ^ 0x80808080u);
-            var n1 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff + 4) ^ 0x80808080u);
+            FPackedNormal n0;
+            FPackedNormal n1;
+            if (highPrecTan)
+            {
+                n0 = new FPackedNormal(new FVector(
+                    System.BitConverter.ToSingle(tanRaw, tOff),
+                    System.BitConverter.ToSingle(tanRaw, tOff + 4),
+                    System.BitConverter.ToSingle(tanRaw, tOff + 8)));
+                n1 = new FPackedNormal(new FVector(
+                    System.BitConverter.ToSingle(tanRaw, tOff + 16),
+                    System.BitConverter.ToSingle(tanRaw, tOff + 20),
+                    System.BitConverter.ToSingle(tanRaw, tOff + 24)));
+            }
+            else
+            {
+                n0 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff) ^ 0x80808080u);
+                n1 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff + 4) ^ 0x80808080u);
+            }
             var uv = new FMeshUVFloat[numTexCoords];
             for (var t = 0; t < numTexCoords; t++)
             {
