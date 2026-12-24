@@ -70,6 +70,49 @@ public class FStaticMeshLODResources
             System.Console.WriteLine("[lod] maxDev=" + MaxDeviation + " @" + Ar.Position);
         }
 
+        var emiMode = (System.Environment.GetEnvironmentVariable("EMI_LOD_MODE") ?? "").Trim().ToLowerInvariant();
+
+        if (emiMode == "scan")
+        {
+            var emiBase = Ar.Position;
+            var emiExpect = Sections.Length > 0 ? Sections[0].MaxVertexIndex + 1 : 0;
+            System.Console.WriteLine("[lodscan] base=" + emiBase + " expectVerts=" + emiExpect + " sections=" + Sections.Length);
+            var emiHit = false;
+            for (var emiDelta = 0; emiDelta <= 2048 && !emiHit; emiDelta++)
+            {
+                foreach (var emiPre in new[] { 0, 1, 4, 5, 8, 9, 12, 16 })
+                {
+                    if (emiHit) break;
+                    var emiPos = emiBase + emiDelta + emiPre;
+                    try
+                    {
+                        Ar.Position = emiPos;
+                        var emiStride = Ar.Read<int>();
+                        var emiNv = Ar.Read<int>();
+                        if (emiNv <= 0 || emiNv > 2000000) continue;
+                        if (emiExpect > 0 && emiNv != emiExpect) continue;
+                        if (emiStride is not (8 or 12 or 16 or 20 or 24)) continue;
+                        Ar.Position = emiPos;
+                        SerializeBuffers(Ar);
+                        if (PositionVertexBuffer?.Verts is { Length: > 0 } emiVerts)
+                        {
+                            System.Console.WriteLine("[lodscan] HIT delta=" + emiDelta + " pre=" + emiPre + " abs=" + emiPos
+                                + " stride=" + emiStride + " verts=" + emiVerts.Length
+                                + " v0=(" + emiVerts[0].X + "," + emiVerts[0].Y + "," + emiVerts[0].Z + ")"
+                                + " idx=" + (IndexBuffer?.Buffer?.Length ?? -1) + " end@" + Ar.Position);
+                            emiHit = true;
+                        }
+                    }
+                    catch (System.Exception emiE)
+                    {
+                        if (emiDelta == 0 && emiPre == 0) System.Console.WriteLine("[lodscan] probe0 " + emiE.GetType().Name + ": " + emiE.Message);
+                    }
+                }
+            }
+            if (!emiHit) System.Console.WriteLine("[lodscan] MISS base=" + emiBase + " expect=" + emiExpect);
+            return;
+        }
+
         if (Ar.Game is GAME_ThePathless or GAME_ARKSurvivalAscended or GAME_MonsterHunterOutlanders) Ar.Position += 4;
         if (Ar.Game == GAME_NeedForSpeedMobile)
         {
@@ -78,7 +121,7 @@ public class FStaticMeshLODResources
             Ar.Position += 8;
         }
 
-        if (!Ar.Versions["StaticMesh.UseNewCookedFormat"])
+        if (emiMode == "legacy" || !Ar.Versions["StaticMesh.UseNewCookedFormat"])
         {
             if (!stripDataFlags.IsAudioVisualDataStripped() && !stripDataFlags.IsClassDataStripped((byte)EClassDataStripFlag.CDSF_MinLodData))
             {
@@ -91,14 +134,19 @@ public class FStaticMeshLODResources
         if (Ar.Game is GAME_ArenaBreakoutMobile) Ar.SkipFixedArray(28);
 
         var bIsLODCookedOut = false;
-        if (Ar.Game != GAME_Splitgate)
+        if (Ar.Game != GAME_Splitgate && emiMode != "skip0")
             bIsLODCookedOut = Ar.ReadBoolean();
+        if (emiMode == "skip1") Ar.Position += 4;
+        if (emiMode == "nostrip") bIsLODCookedOut = false;
         var bInlined = Ar.ReadBoolean() || Ar.Game == GAME_RogueCompany;
-        System.Console.WriteLine("[lod] cookedOut=" + bIsLODCookedOut + " inlined=" + bInlined + " @" + Ar.Position);
+        System.Console.WriteLine("[lod] cookedOut=" + bIsLODCookedOut + " inlined=" + bInlined + " @" + Ar.Position
+            + " mode=" + (emiMode.Length == 0 ? "default" : emiMode));
 
         if (Ar.Game is GAME_LordOfMysteries) Ar.Position += 4;
 
-        if (!stripDataFlags.IsAudioVisualDataStripped() && !bIsLODCookedOut)
+        var emiAvStripped = emiMode == "nostrip" ? false : stripDataFlags.IsAudioVisualDataStripped();
+
+        if (!emiAvStripped && !bIsLODCookedOut)
         {
             if (Ar.Game is >= GAME_UE5_5 or GAME_MetalGearSolidDelta or GAME_SilverPalace) Ar.Position += 4; // bHasRayTracingGeometry
 
