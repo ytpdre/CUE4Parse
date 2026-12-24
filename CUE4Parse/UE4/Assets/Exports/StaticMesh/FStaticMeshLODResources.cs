@@ -44,6 +44,7 @@ public class FStaticMeshLODResources
     protected FStaticMeshLODResources() { }
     public FStaticMeshLODResources(FArchive Ar)
     {
+        var emiMode = (System.Environment.GetEnvironmentVariable("EMI_LOD_MODE") ?? "").Trim().ToLowerInvariant();
         var stripDataFlags = new FStripDataFlags(Ar);
         System.Console.WriteLine("[lod] strip@" + Ar.Position + " g=" + stripDataFlags.GlobalStripFlags + " c=" + stripDataFlags.ClassStripFlags);
 
@@ -58,7 +59,40 @@ public class FStaticMeshLODResources
 
         if (Ar.Game == GAME_TheDivisionResurgence) Ar.Position += 4;
 
-        Sections = Ar.ReadArray(() => new FStaticMeshSection(Ar));
+        if (emiMode == "emilod")
+        {
+            // Cooked UE5.1: int32 NumSections, one extra int32, then 36B per section
+            // (5 x int32 + 4 x 4-byte bool). Stock reader assumes 40B/section which only
+            // matches single-section meshes and shifts by 4B for every extra section.
+            var secCount = Ar.Read<int>();
+            Ar.Position += 4;
+            if (secCount < 0 || secCount > 8192)
+            {
+                System.Console.WriteLine("[lod] emi-sections REJECT count=" + secCount + " @" + Ar.Position);
+                secCount = 0;
+            }
+            Sections = new FStaticMeshSection[secCount];
+            for (var si = 0; si < secCount; si++)
+            {
+                Sections[si] = new FStaticMeshSection
+                {
+                    MaterialIndex = Ar.Read<int>(),
+                    FirstIndex = Ar.Read<int>(),
+                    NumTriangles = Ar.Read<int>(),
+                    MinVertexIndex = Ar.Read<int>(),
+                    MaxVertexIndex = Ar.Read<int>(),
+                    bEnableCollision = Ar.Read<int>() != 0,
+                    bCastShadow = Ar.Read<int>() != 0,
+                    bForceOpaque = Ar.Read<int>() != 0,
+                    bVisibleInRayTracing = Ar.Read<int>() != 0
+                };
+            }
+            System.Console.WriteLine("[lod] emi-sections=" + secCount + " @" + Ar.Position);
+        }
+        else
+        {
+            Sections = Ar.ReadArray(() => new FStaticMeshSection(Ar));
+        }
         System.Console.WriteLine("[lod] sections=" + Sections.Length + " @" + Ar.Position);
 
         if (Ar.Game >= GAME_UE5_6)
@@ -71,7 +105,6 @@ public class FStaticMeshLODResources
             System.Console.WriteLine("[lod] maxDev=" + MaxDeviation + " @" + Ar.Position);
         }
 
-        var emiMode = (System.Environment.GetEnvironmentVariable("EMI_LOD_MODE") ?? "").Trim().ToLowerInvariant();
 
         if (emiMode == "scan")
         {
@@ -485,7 +518,7 @@ public class FStaticMeshLODResources
         var numVertices = Ar.Read<int>();
         var fullPrecUv = Ar.Read<int>() != 0;
         var highPrecTan = Ar.Read<int>() != 0;
-        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8 || highPrecTan || fullPrecUv)
+        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8 || highPrecTan)
         {
             System.Console.WriteLine(tag + " REJECT vb meta ntc=" + numTexCoords + " nv=" + numVertices + " full=" + fullPrecUv + " high=" + highPrecTan);
             return false;
@@ -501,11 +534,12 @@ public class FStaticMeshLODResources
 
         var tanRaw = Ar.ReadBytes(tanItemSize * tanItemCount);
 
-        var uvItemSize = Ar.Read<int>();
-        var uvItemCount = Ar.Read<int>();
-        if (uvItemCount != numVertices * numTexCoords || uvItemSize != numTexCoords * 4)
+        var uvItemSize = Ar.Read<int>();   // bytes for ONE texcoord (4 = half2, 8 = float2)
+        var uvItemCount = Ar.Read<int>();  // numVertices * numTexCoords
+        if (uvItemCount != numVertices * numTexCoords || (uvItemSize != 4 && uvItemSize != 8))
         {
-            System.Console.WriteLine(tag + " REJECT texcoord isz=" + uvItemSize + " icnt=" + uvItemCount + " ntc=" + numTexCoords);
+            System.Console.WriteLine(tag + " REJECT texcoord isz=" + uvItemSize + " icnt=" + uvItemCount
+                + " ntc=" + numTexCoords + " nv=" + numVertices);
             return false;
         }
 
@@ -517,13 +551,17 @@ public class FStaticMeshLODResources
             var tOff = i * tanItemSize;
             var n0 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff) ^ 0x80808080u);
             var n1 = new FPackedNormal(System.BitConverter.ToUInt32(tanRaw, tOff + 4) ^ 0x80808080u);
-            var uOff = i * uvItemSize;
             var uv = new FMeshUVFloat[numTexCoords];
             for (var t = 0; t < numTexCoords; t++)
             {
-                uv[t] = new FMeshUVFloat(
-                    (float) System.BitConverter.ToHalf(uvRaw, uOff + t * 4),
-                    (float) System.BitConverter.ToHalf(uvRaw, uOff + t * 4 + 2));
+                var uOff = (i * numTexCoords + t) * uvItemSize;
+                uv[t] = uvItemSize == 8
+                    ? new FMeshUVFloat(
+                        System.BitConverter.ToSingle(uvRaw, uOff),
+                        System.BitConverter.ToSingle(uvRaw, uOff + 4))
+                    : new FMeshUVFloat(
+                        (float) System.BitConverter.ToHalf(uvRaw, uOff),
+                        (float) System.BitConverter.ToHalf(uvRaw, uOff + 2));
             }
             uvItems[i] = new FStaticMeshUVItem([n0, n0, n1], uv);
         }
