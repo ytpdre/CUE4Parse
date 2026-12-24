@@ -9,9 +9,9 @@ namespace CUE4Parse.UE4.Objects.Meshes;
 [JsonConverter(typeof(FPositionVertexBufferConverter))]
 public class FPositionVertexBuffer
 {
-    [JsonIgnore] public FVector[] Verts { get; protected set; } = null!;
-    public int Stride { get; protected set; }
-    public int NumVertices { get; protected set; }
+    [JsonIgnore] public FVector[] Verts { get; internal set; } = null!;
+    public int Stride { get; internal set; }
+    public int NumVertices { get; internal set; }
 
     // For some custom implementations we need bounds, but we don't have them at the time, we can use this callback instead
     private Action<FBoxSphereBounds>? _applyBounds;
