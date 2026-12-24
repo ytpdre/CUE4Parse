@@ -561,7 +561,7 @@ public class FStaticMeshLODResources
         var numVertices = Ar.Read<int>();
         var fullPrecUv = Ar.Read<int>() != 0;
         var highPrecTan = Ar.Read<int>() != 0;
-        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8 || (highPrecTan && tanItemSize < 32))
+        if (numVertices != posCount || numTexCoords <= 0 || numTexCoords > 8)
         {
             System.Console.WriteLine(tag + " REJECT vb meta ntc=" + numTexCoords + " nv=" + numVertices + " full=" + fullPrecUv + " high=" + highPrecTan);
             return false;
@@ -569,6 +569,11 @@ public class FStaticMeshLODResources
 
         var tanItemSize = Ar.Read<int>();
         var tanItemCount = Ar.Read<int>();
+        if (highPrecTan && tanItemSize < 32)
+        {
+            System.Console.WriteLine(tag + " REJECT vb hightan tanSize=" + tanItemSize + " ntc=" + numTexCoords);
+            return false;
+        }
         if (tanItemCount != numVertices || tanItemSize < 8 || tanItemSize > 96)
         {
             System.Console.WriteLine(tag + " REJECT tangent isz=" + tanItemSize + " icnt=" + tanItemCount);
