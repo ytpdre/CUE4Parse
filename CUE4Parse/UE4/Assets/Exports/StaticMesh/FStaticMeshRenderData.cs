@@ -90,6 +90,22 @@ public class FStaticMeshRenderData
             LODs = Ar.ReadArray(() => new FStaticMeshLODResources(Ar));
             System.Console.WriteLine("[rd-lod] end=@" + Ar.Position + " lods=" + (LODs?.Length ?? -1));
             if (Ar.Game < GAME_UE4_0) return;
+            if (Ar.Game == GAME_UE5_1 && System.Environment.GetEnvironmentVariable("EMI_LOD_MODE") == "emilod")
+            {
+                var savePos = Ar.Position;
+                var hexStart = System.Math.Max(0L, savePos - 8);
+                Ar.Position = hexStart;
+                var hex = Ar.ReadBytes(240);
+                Ar.Position = savePos;
+                for (var hi = 0; hi < hex.Length; hi += 16)
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.Append("[hex] @").Append(hexStart + hi).Append(':');
+                    for (var hj = hi; hj < System.Math.Min(hi + 16, hex.Length); hj++)
+                        sb.Append(' ').Append(hex[hj].ToString("x2"));
+                    System.Console.WriteLine(sb.ToString());
+                }
+            }
         }
 
         // In Fortnite S8, engine is 4.22, but has static mesh from 4.23.
