@@ -16,21 +16,33 @@ public class UMorphTarget : UObject
         if (Ar.Game == GAME_WorldofJadeDynasty) Ar.Position += 4;
         base.Deserialize(Ar, validPos);
 
+        var dbg = System.Environment.GetEnvironmentVariable("MORPH_DEBUG") == "1";
+        if (dbg) System.Console.WriteLine($"[mdbg] entry name={Name} pos={Ar.Position} valid={validPos} game={Ar.Game} len={Ar.Length}");
+
         if (!Ar.Versions["MorphTarget"])
         {
+            if (dbg) System.Console.WriteLine($"[mdbg] early: version MorphTarget=false");
             Ar.Position = validPos;
             return;
         }
 
+        var sfpos = Ar.Position;
         var stripFlags = new FStripDataFlags(Ar);
+        if (dbg) System.Console.WriteLine($"[mdbg] strip at={sfpos} global={stripFlags.GlobalStripFlags} class={stripFlags.ClassStripFlags} avStripped={stripFlags.IsAudioVisualDataStripped()} pos={Ar.Position}");
         if (stripFlags.IsAudioVisualDataStripped())
             return;
 
         var bCooked = FFortniteMainBranchObjectVersion.Get(Ar) >= FFortniteMainBranchObjectVersion.Type.MorphTargetCookedCPUDataCompressed && Ar.ReadBoolean();
         if (Ar.Game is GAME_NevernessToEverness) bCooked = Ar.ReadBoolean();
         if (Ar.Game == GAME_MortalKombat1 && Ar.ReadArray<int>()[^1] != 0) return;
+        if (dbg) System.Console.WriteLine($"[mdbg] bCooked={bCooked} fnver={FFortniteMainBranchObjectVersion.Get(Ar)} need={(int)FFortniteMainBranchObjectVersion.Type.MorphTargetCookedCPUDataCompressed} pos={Ar.Position}");
 
         MorphLODModels = Ar.ReadArray(() => new FMorphTargetLODModel(Ar));
+        if (dbg)
+        {
+            var tot = 0; foreach (var m in MorphLODModels) tot += m.Vertices?.Length ?? 0;
+            System.Console.WriteLine($"[mdbg] models={MorphLODModels.Length} verts={tot} pos={Ar.Position}");
+        }
 
         if (Ar.Game is GAME_RocoKingdomWorld)
         {
