@@ -37,6 +37,14 @@ public class UMorphTarget : UObject
         if (Ar.Game == GAME_MortalKombat1 && Ar.ReadArray<int>()[^1] != 0) return;
         if (dbg) System.Console.WriteLine($"[mdbg] bCooked={bCooked} fnver={FFortniteMainBranchObjectVersion.Get(Ar)} need={(int)FFortniteMainBranchObjectVersion.Type.MorphTargetCookedCPUDataCompressed} pos={Ar.Position}");
 
+        if (dbg)
+        {
+            var save = Ar.Position;
+            try { var bytes = Ar.ReadBytes(System.Math.Min(96, (int) System.Math.Max(0, valid - save))); System.Console.WriteLine($"[mraw] n={bytes.Length} " + System.Convert.ToHexString(bytes)); }
+            catch (System.Exception ex) { System.Console.WriteLine("[mraw] err " + ex.Message); }
+            Ar.Position = save;
+        }
+
         MorphLODModels = Ar.ReadArray(() => new FMorphTargetLODModel(Ar));
         if (dbg)
         {
