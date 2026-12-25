@@ -40,7 +40,7 @@ public class UMorphTarget : UObject
         if (dbg)
         {
             var save = Ar.Position;
-            try { var bytes = Ar.ReadBytes(System.Math.Min(96, (int) System.Math.Max(0, valid - save))); System.Console.WriteLine($"[mraw] n={bytes.Length} " + System.Convert.ToHexString(bytes)); }
+            try { var bytes = Ar.ReadBytes(System.Math.Min(96, (int) System.Math.Max(0, validPos - save))); System.Console.WriteLine($"[mraw] n={bytes.Length} " + System.Convert.ToHexString(bytes)); }
             catch (System.Exception ex) { System.Console.WriteLine("[mraw] err " + ex.Message); }
             Ar.Position = save;
         }
