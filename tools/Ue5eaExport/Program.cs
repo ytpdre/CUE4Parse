@@ -45,9 +45,10 @@ internal static class Program
         var outDir = Path.GetFullPath(args[2]);
         if (args.Length > 4 && !string.IsNullOrWhiteSpace(args[4]))
             Targets = args[4].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var bindOnly = args.Length > 5 && args[5].IndexOf("bind", StringComparison.OrdinalIgnoreCase) >= 0;
         Directory.CreateDirectory(outDir);
 
-        Console.WriteLine("[cfg] pakDir=" + pakDir);
+        Console.WriteLine("[cfg] pakDir=" + pakDir + " bindOnly=" + bindOnly);
 
         var game = EGame.GAME_UE5_EA_Legacy;
         if (args.Length > 3 && !string.IsNullOrWhiteSpace(args[3]) && Enum.TryParse<EGame>(args[3], true, out var requestedGame))
@@ -112,6 +113,7 @@ internal static class Program
         Console.WriteLine("[files] total=" + keys.Count);
 
         var bindSink = new List<string>();
+        if (!bindOnly)
         try
         {
             Console.WriteLine("[matdump] begin");
@@ -145,6 +147,7 @@ internal static class Program
         }
         catch (Exception ex) { Console.WriteLine("[matdump-fail] " + ex.GetType().Name + ": " + ex.Message); }
 
+        if (!bindOnly)
         try
         {
             var rawDir = Path.Combine(Path.GetDirectoryName(outDir) ?? outDir, "raw");
@@ -224,13 +227,16 @@ internal static class Program
                     var mats = exports.OfType<UMaterialInterface>().ToList();
                     if (meshes.Count == 0 && textures.Count == 0 && mats.Count == 0) continue;
                     Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count + " tex=" + textures.Count + " mats=" + mats.Count);
+                    for (var ei = 0; ei < exports.Count && ei < 40; ei++)
+                        Console.WriteLine("[exp] " + (exports[ei].ExportType ?? "?") + " " + exports[ei].Name);
                     foreach (var mesh in meshes)
                     {
                         Console.WriteLine("[mesh] " + mesh.Name + " mats=" + (mesh.Materials?.Length ?? 0)
                             + " props=" + mesh.Properties.Count);
+                        BindDump.StaticMats(mesh, t);
+                        BindDump.Slots(mesh, t);
                         BindDump.Mesh(mesh, t, null);
-                        session.Add(mesh);
-                        queued++;
+                        if (!bindOnly) { session.Add(mesh); queued++; }
                     }
                     foreach (var tex in textures)
                     {
@@ -243,14 +249,12 @@ internal static class Program
                                 + " cls=" + tex.ExportType);
                         }
                         catch (Exception te) { Console.WriteLine("[tex-diag] " + tex.Name + " " + te.GetType().Name + ": " + te.Message); }
-                        session.Add(tex);
-                        queued++;
+                        if (!bindOnly) { session.Add(tex); queued++; }
                     }
                     foreach (var mat in mats)
                     {
                         Console.WriteLine("[mat] " + mat.Name + " cls=" + mat.ExportType);
-                        session.Add(mat);
-                        queued++;
+                        if (!bindOnly) { session.Add(mat); queued++; }
                     }
                 }
                 catch (Exception ex)
@@ -261,6 +265,12 @@ internal static class Program
         }
 
         Console.WriteLine("[queue] " + queued);
+        if (bindOnly)
+        {
+            BindDump.Flush(Path.Combine(outDir, "bindings_dump.txt"));
+            Console.WriteLine("[bindonly] done");
+            return 0;
+        }
         if (queued == 0)
         {
             Console.WriteLine("[fail] nothing queued");
@@ -315,6 +325,121 @@ internal static class BindDump
         }
         catch (Exception e) { lines.Add("[bind-err] mesh " + e.GetType().Name + ": " + e.Message); }
         Emit(lines, sink);
+    }
+
+    public static void StaticMats(UStaticMesh mesh, string target)
+    {
+        var lines = new List<string>();
+        try
+        {
+            object props = GetMember(mesh, "Properties");
+            if (props is System.Collections.IEnumerable en)
+            {
+                foreach (object p in en)
+                {
+                    if (!string.Equals(NameOf(p), "StaticMaterials", StringComparison.Ordinal)) continue;
+                    object tag = Unwrap(p);
+                    object gv = GetMember(tag, "GenericValue");
+                    lines.Add("[staticmats] " + target + " " + mesh.Name + " = " + Short(DescDeep(gv, 0), 12000));
+                }
+            }
+        }
+        catch (Exception e) { lines.Add("[staticmats-err] " + e.GetType().Name + ": " + e.Message); }
+        Emit(lines, null);
+    }
+
+    public static void Slots(UStaticMesh mesh, string target)
+    {
+        var lines = new List<string>();
+        int n = 0;
+        try
+        {
+            var mats = mesh.Materials;
+            if (mats == null)
+            {
+                lines.Add("[slots] " + target + " mesh=" + mesh.Name + " Materials=null");
+                Emit(lines, null);
+                return;
+            }
+            for (var i = 0; i < mats.Length; i++)
+            {
+                var m = mats[i];
+                string cls = "?", nm = "?", obj = "null";
+                try { cls = m.ExportType ?? "?"; } catch { }
+                try { nm = m.Name; } catch { }
+                try { obj = DescribeObj(m, 0); } catch { }
+                lines.Add("[slot] " + target + " idx=" + i + " class=" + cls + " name=" + nm + " obj=" + Short(obj, 400));
+                try
+                {
+                    object raw = GetMember(m, "Properties");
+                    if (raw is System.Collections.IEnumerable props)
+                    {
+                        int k = 0;
+                        foreach (object p in props)
+                        {
+                            if (++k > 600) break;
+                            string pn = NameOf(p);
+                            if (pn.IndexOf("Texture", StringComparison.OrdinalIgnoreCase) < 0
+                                && pn.IndexOf("Parent", StringComparison.OrdinalIgnoreCase) < 0
+                                && pn.IndexOf("Scalar", StringComparison.OrdinalIgnoreCase) < 0
+                                && pn.IndexOf("Vector", StringComparison.OrdinalIgnoreCase) < 0
+                                && pn.IndexOf("Referenced", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            lines.Add("[slot]    " + Prop(p));
+                        }
+                    }
+                }
+                catch (Exception me) { lines.Add("[slot-err] " + me.GetType().Name + ": " + me.Message); }
+                n++;
+            }
+            lines.Insert(0, "[slots] target=" + target + " mesh=" + mesh.Name + " count=" + n);
+        }
+        catch (Exception e) { lines.Add("[slot-fail] " + e.GetType().Name + ": " + e.Message); }
+        Emit(lines, null);
+    }
+
+    private static string DescDeep(object v, int depth)
+    {
+        if (v == null) return "null";
+        if (depth > 5) return "<" + v.GetType().Name + ">";
+        Type t = v.GetType();
+        if (v is string s) return s;
+        if (t.IsPrimitive || v is decimal || v is bool) return v.ToString();
+        if (t.IsEnum) return v.ToString();
+        object ro = GetMember(v, "ResolvedObject");
+        if (ro != null) return ResName(ro);
+        if (v is System.Collections.IEnumerable en)
+        {
+            var parts = new List<string>();
+            foreach (object e in en)
+            {
+                if (parts.Count >= 40) { parts.Add("..."); break; }
+                parts.Add(DescDeep(e, depth + 1));
+            }
+            return "[" + string.Join(", ", parts) + "]";
+        }
+        var sb = new List<string>();
+        foreach (var pi in t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (sb.Count >= 20) { sb.Add("..."); break; }
+            if (pi.GetIndexParameters().Length > 0) continue;
+            object pv = null;
+            try { pv = pi.GetValue(v); } catch { continue; }
+            if (pv == null) continue;
+            if (pv is string ps && ps.Length > 200) pv = ps.Substring(0, 200);
+            sb.Add(pi.Name + "=" + DescDeep(pv, depth + 1));
+        }
+        if (sb.Count == 0)
+        {
+            foreach (var fi in t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (sb.Count >= 20) { sb.Add("..."); break; }
+                object fv = null;
+                try { fv = fi.GetValue(v); } catch { continue; }
+                if (fv == null) continue;
+                sb.Add(fi.Name + "=" + DescDeep(fv, depth + 1));
+            }
+        }
+        return t.Name + "{" + string.Join(",", sb) + "}";
     }
 
     public static void Material(object ex, string assetKey)
