@@ -373,9 +373,9 @@ internal static class BindDump
             {
                 var m = mats[i];
                 string cls = "?", nm = "?", obj = "null";
-                try { cls = m.ExportType ?? "?"; } catch { }
-                try { nm = m.Name; } catch { }
+                try { cls = m == null ? "null" : m.GetType().Name; } catch { }
                 try { obj = DescribeObj(m, 0); } catch { }
+                try { nm = obj; } catch { }
                 lines.Add("[slot] " + target + " idx=" + i + " class=" + cls + " name=" + nm + " obj=" + Short(obj, 400));
                 try
                 {
