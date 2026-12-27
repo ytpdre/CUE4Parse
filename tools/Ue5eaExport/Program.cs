@@ -46,9 +46,11 @@ internal static class Program
         if (args.Length > 4 && !string.IsNullOrWhiteSpace(args[4]))
             Targets = args[4].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var bindOnly = args.Length > 5 && args[5].IndexOf("bind", StringComparison.OrdinalIgnoreCase) >= 0;
+        var texFilter = args.Length > 6 && !string.IsNullOrWhiteSpace(args[6]) && args[6] != "-" ? args[6] : null;
+        var texOnly = args.Length > 7 && args[7].IndexOf("tex", StringComparison.OrdinalIgnoreCase) >= 0;
         Directory.CreateDirectory(outDir);
 
-        Console.WriteLine("[cfg] pakDir=" + pakDir + " bindOnly=" + bindOnly);
+        Console.WriteLine("[cfg] pakDir=" + pakDir + " bindOnly=" + bindOnly + " texFilter=" + (texFilter ?? "-") + " texOnly=" + texOnly);
 
         var game = EGame.GAME_UE5_EA_Legacy;
         if (args.Length > 3 && !string.IsNullOrWhiteSpace(args[3]) && Enum.TryParse<EGame>(args[3], true, out var requestedGame))
@@ -223,7 +225,11 @@ internal static class Program
                 {
                     var exports = provider.LoadPackage(pkgKey).GetExports().ToList();
                     var meshes = exports.OfType<UStaticMesh>().ToList();
-                    var textures = exports.OfType<UTexture>().ToList();
+                    var textures = exports.OfType<UTexture>()
+                        .Where(x => texFilter == null
+                                    || ((x.Name ?? "").IndexOf(texFilter, StringComparison.OrdinalIgnoreCase) >= 0)
+                                    || (pkgKey.IndexOf(texFilter, StringComparison.OrdinalIgnoreCase) >= 0))
+                        .ToList();
                     var mats = exports.OfType<UMaterialInterface>().ToList();
                     if (meshes.Count == 0 && textures.Count == 0 && mats.Count == 0) continue;
                     Console.WriteLine("[load] " + t + " <- " + pkgKey + " exports=" + exports.Count + " meshes=" + meshes.Count + " tex=" + textures.Count + " mats=" + mats.Count);
@@ -236,7 +242,7 @@ internal static class Program
                         BindDump.StaticMats(mesh, t);
                         BindDump.Slots(mesh, t);
                         BindDump.Mesh(mesh, t, null);
-                        if (!bindOnly) { session.Add(mesh); queued++; }
+                        if (!bindOnly && !texOnly) { session.Add(mesh); queued++; }
                     }
                     foreach (var tex in textures)
                     {
@@ -291,6 +297,8 @@ internal static class Program
         var glbs = Directory.GetFiles(outDir, "*.glb", SearchOption.AllDirectories).ToList();
         var pngs = Directory.GetFiles(outDir, "*.png", SearchOption.AllDirectories).ToList();
         Console.WriteLine("[out] glb=" + glbs.Count + " png=" + pngs.Count);
+        foreach (var pi in pngs) Console.WriteLine("  png: " + pi + " (" + new FileInfo(pi).Length + " bytes)");
+        File.WriteAllLines(Path.Combine(outDir, "textures.txt"), pngs.Select(x => x + "\t" + new FileInfo(x).Length));
         foreach (var g in glbs) Console.WriteLine("  glb: " + g + " (" + new FileInfo(g).Length + " bytes)");
         File.WriteAllLines(Path.Combine(outDir, "manifest.txt"), glbs.Select(g => g + "\t" + new FileInfo(g).Length));
         BindDump.Flush(Path.Combine(outDir, "bindings_dump.txt"));
